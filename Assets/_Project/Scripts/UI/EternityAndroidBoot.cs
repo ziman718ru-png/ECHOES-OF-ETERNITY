@@ -196,8 +196,9 @@ public sealed class EternityAndroidBoot : MonoBehaviour
 
     private void OnPlay()
     {
-        ShowNotice("ПРИКЛЮЧЕНИЕ СКОРО НАЧНЁТСЯ",
-            "Игровой мир и кооператив будут подключены на следующем этапе.");
+        if (menuGroup != null) menuGroup.SetActive(false);
+        if (loadingGroup != null) loadingGroup.SetActive(false);
+        EternityGameWorld.StartWorld(canvas.gameObject);
     }
 
     private void OnSettings()
