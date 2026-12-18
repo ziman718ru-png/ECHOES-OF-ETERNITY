@@ -55,6 +55,23 @@ jobs:
           fi
           mkdir -p build-output
 
+      - name: Set up Python for licensed asset download
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download CC0 Poly Haven 3D assets
+        working-directory: godot_android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python Tools/download_polyhaven_assets.py
+          test -s Assets/PolyHaven/asset_manifest.json
+          test -s Assets/PolyHaven/CREDITS.txt
+          echo "Downloaded licensed Poly Haven assets:"
+          cat Assets/PolyHaven/asset_manifest.json
+
       - name: Import, run-check and export APK
         shell: bash
         run: |
@@ -100,9 +117,9 @@ jobs:
               "$GODOT_BIN" --version
               java -version
 
-              echo "Downloading CC0 Poly Haven 3D assets..."
-              python3 Tools/download_polyhaven_assets.py
+              echo "Checking downloaded CC0 Poly Haven 3D assets..."
               test -s Assets/PolyHaven/asset_manifest.json
+              test -s Assets/PolyHaven/CREDITS.txt
 
               echo "Importing project and checking scripts..."
               "$GODOT_BIN" --headless --editor --path . --quit
