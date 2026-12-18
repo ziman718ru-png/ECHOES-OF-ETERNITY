@@ -18,7 +18,18 @@ var yaw := 0.0
 var loading_active := false
 
 func _ready() -> void:
+	_apply_mobile_optimizations()
 	_build_menu()
+
+func _apply_mobile_optimizations() -> void:
+	var viewport := get_viewport()
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	viewport.use_taa = false
+	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
+	Engine.max_fps = 60
+	Engine.physics_ticks_per_second = 60
+	ProjectSettings.set_setting("rendering/occlusion_culling/use_occlusion_culling", true)
 
 func _process(delta: float) -> void:
 	if loading_active and is_instance_valid(download_request):
@@ -206,18 +217,19 @@ func _build_world() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -28, 0)
 	sun.light_energy = 1.15
-	sun.shadow_enabled = true
+	sun.shadow_enabled = false
 	add_child(sun)
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
 	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
-	for i in range(34):
-		var x := float((i * 17) % 31) - 15.0
-		var z := float((i * 23) % 35) - 17.0
-		if absf(x) < 3.5 and z < 5.0 and z > -16.0:
-			continue
-		_add_tree(Vector3(x, 0, z))
-	_add_polyhaven_models()
+	var has_detailed_forest := _add_polyhaven_models()
+	if not has_detailed_forest:
+		for i in range(18):
+			var x := float((i * 17) % 31) - 15.0
+			var z := float((i * 23) % 35) - 17.0
+			if absf(x) < 3.5 and z < 5.0 and z > -16.0:
+				continue
+			_add_tree(Vector3(x, 0, z))
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
@@ -359,19 +371,19 @@ func _show_message(message: String) -> void:
 	add_child(dialog)
 	dialog.popup_centered()
 
-func _add_polyhaven_models() -> void:
+func _add_polyhaven_models() -> bool:
 	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
 	if not FileAccess.file_exists(manifest_path):
 		push_warning("Optional environment pack is missing; using fallback forest.")
-		return
+		return false
 	var file := FileAccess.open(manifest_path, FileAccess.READ)
 	if file == null:
 		push_warning("Could not read the environment asset manifest.")
-		return
+		return false
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if not parsed is Dictionary or not parsed.has("assets"):
 		push_warning("Environment asset manifest is invalid.")
-		return
+		return false
 	var tree_scenes: Array[PackedScene] = []
 	var rock_scenes: Array[PackedScene] = []
 	for asset in parsed["assets"]:
@@ -387,7 +399,7 @@ func _add_polyhaven_models() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
 	if not tree_scenes.is_empty():
-		for i in range(15):
+		for i in range(10):
 			var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
 			var x := rng.randf_range(-27.0, 27.0)
 			var z := rng.randf_range(-27.0, 22.0)
@@ -397,12 +409,20 @@ func _add_polyhaven_models() -> void:
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			var scale_value := rng.randf_range(0.8, 1.25)
 			instance.scale = Vector3.ONE * scale_value
-			add_child(instance)
+			_add_world_instance(instance, 52.0)
 	if not rock_scenes.is_empty():
-		for i in range(22):
+		for i in range(12):
 			var instance := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
 			instance.position = Vector3(rng.randf_range(-29.0, 29.0), 0.0, rng.randf_range(-28.0, 25.0))
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			var scale_value := rng.randf_range(0.45, 1.5)
 			instance.scale = Vector3.ONE * scale_value
-			add_child(instance)
+			_add_world_instance(instance, 44.0)
+	return not tree_scenes.is_empty()
+
+func _add_world_instance(instance: Node3D, visible_distance: float) -> void:
+	for node in instance.find_children("*", "GeometryInstance3D", true, false):
+		var geometry := node as GeometryInstance3D
+		geometry.visibility_range_end = visible_distance
+		geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(instance)
