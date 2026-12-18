@@ -1,0 +1,42 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Unity project
+        shell: bash
+        run: |
+          if [ ! -f "ProjectSettings/ProjectVersion.txt" ]; then
+            echo "::error::This repository does not yet contain a complete Unity project (ProjectSettings/ProjectVersion.txt is missing). Add the Unity project before running the APK build."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          targetPlatform: Android
+          buildsPath: build
+          buildName: ECHOES_OF_ETERNITY
+          androidAppBundle: false
+          allowDirtyBuild: true
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ECHOES-OF-ETERNITY-Android-APK
+          path: build/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
