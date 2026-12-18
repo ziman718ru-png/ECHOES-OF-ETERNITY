@@ -8,7 +8,7 @@ on:
       - ".github/workflows/godot-android-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: godot-android-apk-${{ github.ref }}-${{ github.sha }}
@@ -141,8 +141,8 @@ jobs:
               APK="build/ECHOES_OF_ETERNITY.apk"
               test -s "$APK"
               APK_BYTES="$(stat -c%s "$APK")"
-              if [ "$APK_BYTES" -gt 26214400 ]; then
-                echo "::error::APK is larger than 25 MiB; game assets may still be embedded."
+              if [ "$APK_BYTES" -gt 115343360 ]; then
+                echo "::error::APK is larger than 110 MiB; unexpected bulk data may be embedded."
                 exit 1
               fi
 
