@@ -246,14 +246,6 @@ func _make_button(label_text: String) -> Button:
 	button.add_theme_font_size_override("font_size", 22)
 	return button
 
-func _spacer() -> Control:
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(80, 72)
-	return spacer
-
-func _bind_hold(button: Button, action_name: String) -> void:
-	button.button_down.connect(func(): pressed[action_name] = true)
-	button.button_up.connect(func(): pressed[action_name] = false)
 
 func _start_game() -> void:
 	started = true
