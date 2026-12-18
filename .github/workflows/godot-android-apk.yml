@@ -16,15 +16,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # This repository uses Git's SHA-256 object format. Configure it before
+      # actions/checkout initializes its local repository.
+      - name: Configure Git SHA-256 repository support
+        shell: bash
+        run: |
+          set -euo pipefail
+          git --version
+          git config --global init.defaultObjectFormat sha256
+          test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 1
 
-      - name: Prepare output directory
+      - name: Verify checkout and prepare output
         shell: bash
-        run: mkdir -p build-output
+        run: |
+          set -euo pipefail
+          git rev-parse --show-object-format
+          test "$(git rev-parse --show-object-format)" = "sha256"
+          test -s godot_android/project.godot
+          test -s godot_android/Scenes/Main.tscn
+          test -s godot_android/Scripts/main.gd
+          test -s godot_android/export_presets.cfg
+          mkdir -p build-output
 
       - name: Build Android APK in cloud
         shell: bash
@@ -42,13 +60,12 @@ jobs:
               test -n "$GODOT_BIN"
               echo "Godot version:"
               "$GODOT_BIN" --version
-              echo "Checking project and importing resources..."
+              echo "Importing and validating project..."
               "$GODOT_BIN" --headless --editor --path . --quit
-              echo "Checking Android export templates..."
+              echo "Exporting Android APK..."
               "$GODOT_BIN" --headless --path . --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
               test -s build/ECHOES_OF_ETERNITY.apk
               cp build/ECHOES_OF_ETERNITY.apk /workspace/build-output/ECHOES_OF_ETERNITY.apk
-              echo "APK created:"
               ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
             '
 
