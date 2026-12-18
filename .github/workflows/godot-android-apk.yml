@@ -14,38 +14,48 @@ jobs:
   build:
     name: Build ECHOES OF ETERNITY APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Prepare output directory
+        shell: bash
+        run: mkdir -p build-output
 
       - name: Build Android APK in cloud
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/godot-build"
-          docker pull barichello/godot-ci:4.8
+          docker pull barichello/godot-ci:4.4.1
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$RUNNER_TEMP/godot-build:/output" \
             -w /workspace/godot_android \
-            barichello/godot-ci:4.8 \
+            barichello/godot-ci:4.4.1 \
             bash -lc '
               set -euo pipefail
               mkdir -p build
               GODOT_BIN="$(command -v godot || command -v godot4)"
               test -n "$GODOT_BIN"
+              echo "Godot version:"
               "$GODOT_BIN" --version
+              echo "Checking project and importing resources..."
               "$GODOT_BIN" --headless --editor --path . --quit
+              echo "Checking Android export templates..."
               "$GODOT_BIN" --headless --path . --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
               test -s build/ECHOES_OF_ETERNITY.apk
-              cp build/ECHOES_OF_ETERNITY.apk /output/ECHOES_OF_ETERNITY.apk
+              cp build/ECHOES_OF_ETERNITY.apk /workspace/build-output/ECHOES_OF_ETERNITY.apk
+              echo "APK created:"
+              ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
             '
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
           name: ECHOES-OF-ETERNITY-Android-APK
-          path: \${{ runner.temp }}/godot-build/ECHOES_OF_ETERNITY.apk
+          path: build-output/ECHOES_OF_ETERNITY.apk
           if-no-files-found: error
           retention-days: 14
