@@ -55,7 +55,8 @@ def main():
             # Require a matching Nature category as well as a matching asset name.
             # This prevents e.g. "Rockingchair" from being selected as a rock.
             in_category = any(term in normalized_category for term in category_terms)
-            has_keyword = any(re.search(r"\\b" + re.escape(word) + r"\\b", name_text) for word in keywords)
+            name_tokens = set(re.findall(r"[a-z0-9]+", name_text))
+            has_keyword = any(word in name_tokens for word in keywords)
             if in_category and has_keyword:
                 candidates.append((asset_id, meta))
         # Prefer recognizable outdoor species and avoid dead trunks / indoor props.
