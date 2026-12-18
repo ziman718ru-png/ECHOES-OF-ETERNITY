@@ -41,19 +41,33 @@ def download(url, dest, expected_md5=None):
 def main():
     assets = get_json(API + "/assets?type=models")
     wanted = [
-        ("tree", ("tree", "pine", "spruce", "fir", "oak")),
-        ("rock", ("rock", "boulder", "stone")),
-        ("plant", ("fern", "bush", "grass", "plant")),
+        ("tree", ("fir", "pine", "spruce", "oak", "jacaranda", "tree"), ("trees",)),
+        ("rock", ("boulder", "rock", "stone", "cliff"), ("rocks", "stone", "boulders")),
+        ("plant", ("fern", "shrub", "grass", "plant", "foliage"), ("plants", "foliage", "ground cover")),
     ]
     chosen = []
-    for role, keywords in wanted:
+    for role, keywords, category_terms in wanted:
         candidates = []
         for asset_id, meta in assets.items():
-            text = " ".join([asset_id, meta.get("name", ""), meta.get("category", ""), " ".join(meta.get("tags", []))]).lower()
-            if any(word in text for word in keywords):
+            name_text = " ".join([asset_id, meta.get("name", "")]).lower()
+            category = str(meta.get("category", "")).lower()
+            normalized_category = category.replace("&", " ").replace("/", " ")
+            # Require a matching Nature category as well as a matching asset name.
+            # This prevents e.g. "Rockingchair" from being selected as a rock.
+            in_category = any(term in normalized_category for term in category_terms)
+            has_keyword = any(re.search(r"\\b" + re.escape(word) + r"\\b", name_text) for word in keywords)
+            if in_category and has_keyword:
                 candidates.append((asset_id, meta))
-        # Prefer natural outdoor items and avoid very specific indoor props.
-        candidates.sort(key=lambda item: (0 if any(w in (item[0] + " " + item[1].get("category", "")).lower() for w in keywords[:2]) else 1, item[0]))
+        # Prefer recognizable outdoor species and avoid dead trunks / indoor props.
+        def score(item):
+            asset_id, meta = item
+            text = (asset_id + " " + meta.get("name", "")).lower()
+            if role == "tree":
+                return (0 if any(w in text for w in ("fir", "pine", "spruce", "oak", "jacaranda")) else 1, asset_id)
+            if role == "rock":
+                return (0 if any(w in text for w in ("boulder", "rock", "stone", "cliff")) else 1, asset_id)
+            return (0 if any(w in text for w in ("fern", "shrub", "grass")) else 1, asset_id)
+        candidates.sort(key=score)
         if candidates:
             chosen.append((role, candidates[0][0], candidates[0][1]))
     if len(chosen) < 2:
