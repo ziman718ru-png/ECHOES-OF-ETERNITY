@@ -82,7 +82,6 @@ LightmapSettings:
 NavMeshSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_ObjectHideFlags: 0
   m_BuildSettings:
     serializedVersion: 3
     agentTypeID: 0
