@@ -127,12 +127,24 @@ jobs:
               echo "Running main scene headlessly to catch startup errors..."
               "$GODOT_BIN" --headless --path . --quit-after 5
 
-              echo "Exporting prebuilt-template Android APK (no custom Gradle build)..."
+              echo "Exporting external game content pack..."
               mkdir -p build
+              "$GODOT_BIN" --headless --verbose --path . \
+                --export-pack "Android Content" build/ECHOES_CONTENT.pck
+              PCK="build/ECHOES_CONTENT.pck"
+              test -s "$PCK"
+              ls -lh "$PCK"
+
+              echo "Exporting lightweight Android APK shell..."
               "$GODOT_BIN" --headless --verbose --path . \
                 --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
               APK="build/ECHOES_OF_ETERNITY.apk"
               test -s "$APK"
+              APK_BYTES="$(stat -c%s "$APK")"
+              if [ "$APK_BYTES" -gt 26214400 ]; then
+                echo "::error::APK is larger than 25 MiB; game assets may still be embedded."
+                exit 1
+              fi
 
               echo "Checking APK archive integrity..."
               unzip -t "$APK" >/dev/null
@@ -154,6 +166,21 @@ jobs:
               sha256sum /workspace/build-output/ECHOES_OF_ETERNITY.apk
               ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
             '
+
+      - name: Publish downloadable game resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view android-content >/dev/null 2>&1; then
+            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck --clobber
+          else
+            gh release create android-content godot_android/build/ECHOES_CONTENT.pck \
+              --target "$GITHUB_SHA" \
+              --title "ECHOES OF ETERNITY - Android content" \
+              --notes "Downloadable game resources for the Android prototype. The APK downloads this pack after the player taps Play."
+          fi
 
       - name: Upload verified installable APK
         uses: actions/upload-artifact@v4
