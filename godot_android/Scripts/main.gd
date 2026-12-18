@@ -26,10 +26,34 @@ var _good_samples := 0
 var _render_scale := 1.0
 var _sun_light: DirectionalLight3D
 var _world_ready := false
+var _motion_smoothing_enabled := false
+var _motion_smoothing_toggle: CheckButton
+const USER_SETTINGS_PATH := "user://settings.cfg"
 
 func _ready() -> void:
+	_load_user_settings()
 	_apply_mobile_optimizations()
+	get_tree().physics_interpolation = _motion_smoothing_enabled
 	_build_menu()
+
+func _load_user_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(USER_SETTINGS_PATH) == OK:
+		_motion_smoothing_enabled = bool(config.get_value("graphics", "motion_smoothing", false))
+
+func _save_user_settings() -> void:
+	var config := ConfigFile.new()
+	config.set_value("graphics", "motion_smoothing", _motion_smoothing_enabled)
+	var err := config.save(USER_SETTINGS_PATH)
+	if err != OK:
+		push_warning("Could not save graphics settings: %s" % error_string(err))
+
+func _on_motion_smoothing_toggled(enabled: bool) -> void:
+	_motion_smoothing_enabled = enabled
+	get_tree().physics_interpolation = enabled
+	if is_instance_valid(player):
+		player.reset_physics_interpolation()
+	_save_user_settings()
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
@@ -51,9 +75,16 @@ func _process(delta: float) -> void:
 			loading_label.text = "Загрузка ресурсов: %d%%" % int(loading_bar.value)
 		else:
 			loading_label.text = "Подключение к серверу ресурсов…"
-	if not started:
+	if started:
+		_update_dynamic_quality(delta)
+	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
+
+func _physics_process(delta: float) -> void:
+	if not started or not is_instance_valid(player):
 		return
-	_update_dynamic_quality(delta)
+	# Apply camera/player rotation and movement on fixed ticks so Godot can
+	# interpolate transforms smoothly between physics updates.
+	player.rotation.y = yaw
 	var stick := Vector2.ZERO
 	if is_instance_valid(joystick):
 		stick = joystick.get("output")
@@ -62,7 +93,6 @@ func _process(delta: float) -> void:
 	direction.y = 0.0
 	if direction.length() > 0.08:
 		player.global_position += direction.normalized() * 4.5 * minf(stick.length(), 1.0) * delta
-	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _update_dynamic_quality(delta: float) -> void:
 	_quality_timer += delta
@@ -104,10 +134,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenDrag and event.position.x > get_viewport().size.x * 0.42:
 		yaw -= event.relative.x * 0.004
-		player.rotation.y = yaw
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		yaw -= event.relative.x * 0.004
-		player.rotation.y = yaw
 
 func _build_menu() -> void:
 	menu_layer = CanvasLayer.new()
@@ -143,6 +171,28 @@ func _build_menu() -> void:
 	var start_button := _make_button("ИГРАТЬ")
 	start_button.pressed.connect(_begin_resource_download)
 	column.add_child(start_button)
+
+	var settings_title := Label.new()
+	settings_title.text = "НАСТРОЙКИ ГРАФИКИ"
+	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_title.add_theme_font_size_override("font_size", 19)
+	settings_title.add_theme_color_override("font_color", Color(0.62, 0.76, 0.98))
+	column.add_child(settings_title)
+
+	_motion_smoothing_toggle = CheckButton.new()
+	_motion_smoothing_toggle.text = "Сглаживание движения"
+	_motion_smoothing_toggle.button_pressed = _motion_smoothing_enabled
+	_motion_smoothing_toggle.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_motion_smoothing_toggle.toggled.connect(_on_motion_smoothing_toggled)
+	column.add_child(_motion_smoothing_toggle)
+
+	var smoothing_note := Label.new()
+	smoothing_note.text = "Интерполяция движения между обновлениями физики. Не увеличивает реальный FPS."
+	smoothing_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	smoothing_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	smoothing_note.add_theme_font_size_override("font_size", 14)
+	smoothing_note.add_theme_color_override("font_color", Color(0.65, 0.70, 0.80))
+	column.add_child(smoothing_note)
 
 	var note := Label.new()
 	note.text = "При первом запуске будут загружены игровые ресурсы."
@@ -281,6 +331,7 @@ func _build_world() -> void:
 	player.name = "Player"
 	player.position = Vector3(0, 0.1, 5)
 	add_child(player)
+	player.reset_physics_interpolation()
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 1.65, 0)
 	camera.far = 78.0
