@@ -161,6 +161,10 @@ jobs:
               unzip -l "$APK" > build/apk-file-list.txt
               grep -F "lib/arm64-v8a/libgodot_android.so" build/apk-file-list.txt
               grep -F "lib/armeabi-v7a/libgodot_android.so" build/apk-file-list.txt
+              if grep -E "PolyHaven/|\\.(gltf|glb|ktx2|basis)$" build/apk-file-list.txt; then
+                echo "::error::Large downloadable 3D assets were unexpectedly embedded in the APK."
+                exit 1
+              fi
 
               install -D "$APK" /workspace/build-output/ECHOES_OF_ETERNITY.apk
               sha256sum /workspace/build-output/ECHOES_OF_ETERNITY.apk
