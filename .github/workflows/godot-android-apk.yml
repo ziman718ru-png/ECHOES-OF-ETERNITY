@@ -10,19 +10,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: godot-android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build ECHOES OF ETERNITY APK
+    name: Build and verify ECHOES OF ETERNITY APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      # This repository uses Git's SHA-256 object format. Configure it before
-      # actions/checkout initializes its local repository.
       - name: Configure Git SHA-256 repository support
         shell: bash
         run: |
           set -euo pipefail
-          git --version
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
@@ -32,55 +33,105 @@ jobs:
           ref: main
           fetch-depth: 1
 
-      - name: Verify checkout and prepare output
+      - name: Verify repository and project inputs
         shell: bash
         run: |
           set -euo pipefail
-          git rev-parse --show-object-format
           test "$(git rev-parse --show-object-format)" = "sha256"
-          test -s godot_android/project.godot
-          test -s godot_android/Scenes/Main.tscn
-          test -s godot_android/Scripts/main.gd
-          test -s godot_android/export_presets.cfg
+          required_files=(
+            "godot_android/project.godot"
+            "godot_android/Scenes/Main.tscn"
+            "godot_android/Scripts/main.gd"
+            "godot_android/export_presets.cfg"
+          )
+          for file in "${required_files[@]}"; do
+            test -s "$file" || { echo "::error::Missing required project file: $file"; exit 1; }
+          done
+          grep -F 'gradle_build/use_gradle_build=false' godot_android/export_presets.cfg
+          if grep -Eq '^gradle_build/(min_sdk|target_sdk)=' godot_android/export_presets.cfg; then
+            echo "::error::Custom SDK overrides are not allowed with the prebuilt APK template."
+            exit 1
+          fi
           mkdir -p build-output
 
-      - name: Build Android APK in cloud
+      - name: Import, run-check and export APK
         shell: bash
         run: |
           set -euo pipefail
-          docker pull barichello/godot-ci:4.4.1
+          docker pull barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace/godot_android \
-            barichello/godot-ci:4.4.1 \
+            barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708 \
             bash -lc '
               set -euo pipefail
-              mkdir -p build
-              GODOT_BIN="$(command -v godot || command -v godot4)"
+              GODOT_BIN="$(command -v godot)"
               test -n "$GODOT_BIN"
-              echo "Godot version:"
+              test "$("$GODOT_BIN" --version)" = "4.4.1.stable.official.49a5bc7b6"
+
+              export ANDROID_HOME="${ANDROID_HOME:-/usr/lib/android-sdk}"
+              export ANDROID_SDK_ROOT="$ANDROID_HOME"
+              test -d "$ANDROID_HOME"
+              SDKMANAGER="$(command -v sdkmanager || true)"
+              if [ -z "$SDKMANAGER" ]; then
+                SDKMANAGER="$ANDROID_HOME/cmdline-tools/cmdline-tools/bin/sdkmanager"
+              fi
+              test -x "$SDKMANAGER"
+
+              echo "Accepting Android SDK licenses..."
+              set +o pipefail
+              yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+              set -o pipefail
+
+              echo "Installing pinned Android 34 SDK components..."
+              "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+                "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+              BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+              test -x "$BUILD_TOOLS/aapt"
+              test -x "$BUILD_TOOLS/zipalign"
+              test -x "$BUILD_TOOLS/apksigner"
+              test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+              test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk"
+              test -f /root/debug.keystore
+
+              echo "Godot version and Java:"
               "$GODOT_BIN" --version
-              echo "Checking Android SDK tools..."
-              SDKMANAGER="$(find /opt /usr/local /root -type f -name sdkmanager 2>/dev/null | head -n 1)"
-              test -n "$SDKMANAGER"
-              yes | "$SDKMANAGER" --licenses >/dev/null
-              "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
-              echo "Importing and validating project..."
+              java -version
+
+              echo "Importing project and checking scripts..."
               "$GODOT_BIN" --headless --editor --path . --quit
-              echo "Installing the matching Godot Android Gradle build template..."
-              "$GODOT_BIN" --headless --path . --install-android-build-template
-              test -s android/build/build.gradle
-              echo "Exporting Android APK..."
-              "$GODOT_BIN" --headless --path . --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
-              test -s build/ECHOES_OF_ETERNITY.apk
-              cp build/ECHOES_OF_ETERNITY.apk /workspace/build-output/ECHOES_OF_ETERNITY.apk
+
+              echo "Running main scene headlessly to catch startup errors..."
+              "$GODOT_BIN" --headless --path . --quit-after 5
+
+              echo "Exporting prebuilt-template Android APK (no custom Gradle build)..."
+              mkdir -p build
+              "$GODOT_BIN" --headless --verbose --path . \
+                --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
+              APK="build/ECHOES_OF_ETERNITY.apk"
+              test -s "$APK"
+
+              echo "Checking APK archive integrity..."
+              unzip -t "$APK" >/dev/null
+              "$BUILD_TOOLS/zipalign" -c -v 4 "$APK"
+
+              echo "Checking APK signature..."
+              "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+
+              echo "Checking package identity and ARM64 payload..."
+              "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='''com.echoesstudio.eternity'''"
+              unzip -l "$APK" | grep -F "lib/arm64-v8a/libgodot_android.so"
+
+              install -D "$APK" /workspace/build-output/ECHOES_OF_ETERNITY.apk
+              sha256sum /workspace/build-output/ECHOES_OF_ETERNITY.apk
               ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
             '
 
-      - name: Upload installable debug APK
+      - name: Upload verified installable APK
         uses: actions/upload-artifact@v4
         with:
           name: ECHOES-OF-ETERNITY-Android-APK
           path: build-output/ECHOES_OF_ETERNITY.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
