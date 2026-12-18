@@ -120,9 +120,14 @@ jobs:
               echo "Checking APK signature..."
               "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
 
-              echo "Checking package identity and ARM64 payload..."
-              "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='''com.echoesstudio.eternity'''"
-              unzip -l "$APK" | grep -F "lib/arm64-v8a/libgodot_android.so"
+              echo "Checking package identity..."
+              "$BUILD_TOOLS/aapt" dump badging "$APK" | tee build/apk-badging.txt
+              grep -F "com.echoesstudio.eternity" build/apk-badging.txt
+
+              echo "Checking native Android ABI payloads..."
+              unzip -l "$APK" > build/apk-file-list.txt
+              grep -F "lib/arm64-v8a/libgodot_android.so" build/apk-file-list.txt
+              grep -F "lib/armeabi-v7a/libgodot_android.so" build/apk-file-list.txt
 
               install -D "$APK" /workspace/build-output/ECHOES_OF_ETERNITY.apk
               sha256sum /workspace/build-output/ECHOES_OF_ETERNITY.apk
