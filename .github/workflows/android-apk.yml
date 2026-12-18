@@ -10,15 +10,39 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check Unity project
+      - name: Validate Unity project files
         shell: bash
         run: |
-          if [ ! -f "ProjectSettings/ProjectVersion.txt" ]; then
-            echo "::error::This repository does not yet contain a complete Unity project (ProjectSettings/ProjectVersion.txt is missing). Add the Unity project before running the APK build."
+          set -e
+          required_files=(
+            "ProjectSettings/ProjectVersion.txt"
+            "ProjectSettings/ProjectSettings.asset"
+            "ProjectSettings/EditorBuildSettings.asset"
+            "Packages/manifest.json"
+            "Assets/_Project/Scenes/Boot.unity"
+            "Assets/_Project/Scripts/UI/EternityAndroidBoot.cs"
+            "Assets/_Project/Scripts/Gameplay/EternityGameWorld.cs"
+          )
+          for file in "${required_files[@]}"; do
+            if [ ! -s "$file" ]; then
+              echo "::error::Required Unity project file is missing or empty: $file"
+              exit 1
+            fi
+          done
+          echo "Required Unity project files are present."
+
+      - name: Check Unity license secret
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::error::GitHub Actions secret UNITY_LICENSE is missing. Add a valid Unity license XML as a repository Actions secret, then run this workflow again."
             exit 1
           fi
 
