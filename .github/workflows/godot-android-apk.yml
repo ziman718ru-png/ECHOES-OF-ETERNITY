@@ -60,8 +60,16 @@ jobs:
               test -n "$GODOT_BIN"
               echo "Godot version:"
               "$GODOT_BIN" --version
+              echo "Checking Android SDK tools..."
+              SDKMANAGER="$(find /opt /usr/local /root -type f -name sdkmanager 2>/dev/null | head -n 1)"
+              test -n "$SDKMANAGER"
+              yes | "$SDKMANAGER" --licenses >/dev/null
+              "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
               echo "Importing and validating project..."
               "$GODOT_BIN" --headless --editor --path . --quit
+              echo "Installing the matching Godot Android Gradle build template..."
+              "$GODOT_BIN" --headless --path . --install-android-build-template
+              test -s android/build/build.gradle
               echo "Exporting Android APK..."
               "$GODOT_BIN" --headless --path . --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
               test -s build/ECHOES_OF_ETERNITY.apk
