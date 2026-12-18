@@ -45,12 +45,16 @@ func _build_world() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.48, 0.55, 0.72)
 	env.ambient_light_energy = 0.7
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.48, 0.57, 0.66)
+	env.fog_density = 0.006
 	environment.environment = env
 	add_child(environment)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -28, 0)
 	sun.light_energy = 1.15
+	sun.shadow_enabled = true
 	add_child(sun)
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
@@ -62,6 +66,8 @@ func _build_world() -> void:
 		if absf(x) < 3.5 and z < 5.0 and z > -16.0:
 			continue
 		_add_tree(Vector3(x, 0, z))
+
+	_add_polyhaven_models()
 
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
@@ -129,6 +135,7 @@ func _add_crystal(pos: Vector3) -> void:
 func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
+	mat.roughness = 0.88
 	if glow:
 		mat.emission_enabled = true
 		mat.emission = color
@@ -264,3 +271,49 @@ func _show_message(message: String) -> void:
 	dialog.dialog_text = message
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+func _add_polyhaven_models() -> void:
+	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
+	if not FileAccess.file_exists(manifest_path):
+		return
+	var file := FileAccess.open(manifest_path, FileAccess.READ)
+	if file == null:
+		return
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if not parsed is Dictionary or not parsed.has("assets"):
+		return
+	var tree_scenes: Array[PackedScene] = []
+	var rock_scenes: Array[PackedScene] = []
+	for asset in parsed["assets"]:
+		if not asset is Dictionary or not asset.has("model"):
+			continue
+		var packed := load(str(asset["model"])) as PackedScene
+		if packed == null:
+			continue
+		if str(asset.get("role", "")) == "tree":
+			tree_scenes.append(packed)
+		elif str(asset.get("role", "")) in ["rock", "plant"]:
+			rock_scenes.append(packed)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 87123
+	if not tree_scenes.is_empty():
+		for i in range(15):
+			var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
+			var x := rng.randf_range(-27.0, 27.0)
+			var z := rng.randf_range(-27.0, 22.0)
+			if absf(x) < 5.0 and z < 5.0 and z > -20.0:
+				x = 8.0 if x >= 0.0 else -8.0
+			instance.position = Vector3(x, 0.0, z)
+			instance.rotation.y = rng.randf_range(0.0, TAU)
+			var scale_value := rng.randf_range(0.8, 1.25)
+			instance.scale = Vector3.ONE * scale_value
+			add_child(instance)
+	if not rock_scenes.is_empty():
+		for i in range(22):
+			var instance := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
+			instance.position = Vector3(rng.randf_range(-29.0, 29.0), 0.0, rng.randf_range(-28.0, 25.0))
+			instance.rotation.y = rng.randf_range(0.0, TAU)
+			var scale_value := rng.randf_range(0.45, 1.5)
+			instance.scale = Vector3.ONE * scale_value
+			add_child(instance)
