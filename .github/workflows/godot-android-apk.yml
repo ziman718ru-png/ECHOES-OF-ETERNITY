@@ -100,6 +100,10 @@ jobs:
               "$GODOT_BIN" --version
               java -version
 
+              echo "Downloading CC0 Poly Haven 3D assets..."
+              python3 Tools/download_polyhaven_assets.py
+              test -s Assets/PolyHaven/asset_manifest.json
+
               echo "Importing project and checking scripts..."
               "$GODOT_BIN" --headless --editor --path . --quit
 
