@@ -23,9 +23,6 @@ func _ready() -> void:
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
-	viewport.msaa_3d = Viewport.MSAA_DISABLED
-	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	viewport.use_taa = false
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
 	Engine.physics_ticks_per_second = 60
@@ -217,7 +214,7 @@ func _build_world() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -28, 0)
 	sun.light_energy = 1.15
-	sun.shadow_enabled = false
+sun.shadow_enabled = true
 	add_child(sun)
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
