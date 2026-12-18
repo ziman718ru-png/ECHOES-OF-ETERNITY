@@ -1,20 +1,34 @@
 extends Node3D
 
+const CONTENT_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck"
+const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
+
 var player: Node3D
 var camera: Camera3D
 var menu_layer: CanvasLayer
 var hud_layer: CanvasLayer
 var info_label: Label
 var joystick: Control
+var loading_label: Label
+var loading_bar: ProgressBar
+var download_request: HTTPRequest
 var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
+var loading_active := false
 
 func _ready() -> void:
-	_build_world()
 	_build_menu()
 
 func _process(delta: float) -> void:
+	if loading_active and is_instance_valid(download_request):
+		var total := download_request.get_body_size()
+		var received := download_request.get_downloaded_bytes()
+		if total > 0:
+			loading_bar.value = clampf(float(received) / float(total) * 100.0, 0.0, 99.0)
+			loading_label.text = "Загрузка ресурсов: %d%%" % int(loading_bar.value)
+		else:
+			loading_label.text = "Подключение к серверу ресурсов…"
 	if not started:
 		return
 	var stick := Vector2.ZERO
@@ -37,11 +51,149 @@ func _unhandled_input(event: InputEvent) -> void:
 		yaw -= event.relative.x * 0.004
 		player.rotation.y = yaw
 
+func _build_menu() -> void:
+	menu_layer = CanvasLayer.new()
+	menu_layer.layer = 10
+	add_child(menu_layer)
+	var background := ColorRect.new()
+	background.color = Color(0.025, 0.035, 0.075, 1.0)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_layer.add_child(background)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_layer.add_child(center)
+	var column := VBoxContainer.new()
+	column.custom_minimum_size = Vector2(460, 0)
+	column.add_theme_constant_override("separation", 18)
+	center.add_child(column)
+
+	var title := Label.new()
+	title.text = "ECHOES OF\nETERNITY"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_color_override("font_color", Color(0.78, 0.86, 1.0))
+	column.add_child(title)
+
+	var subtitle := Label.new()
+	subtitle.text = "Пробуждение Этерии"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 23)
+	subtitle.add_theme_color_override("font_color", Color(0.55, 0.72, 0.95))
+	column.add_child(subtitle)
+
+	var start_button := _make_button("ИГРАТЬ")
+	start_button.pressed.connect(_begin_resource_download)
+	column.add_child(start_button)
+
+	var note := Label.new()
+	note.text = "При первом запуске будут загружены игровые ресурсы."
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_color_override("font_color", Color(0.72, 0.76, 0.85))
+	column.add_child(note)
+
+	loading_label = Label.new()
+	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_label.add_theme_font_size_override("font_size", 19)
+	loading_label.visible = false
+	column.add_child(loading_label)
+
+	loading_bar = ProgressBar.new()
+	loading_bar.custom_minimum_size = Vector2(0, 24)
+	loading_bar.min_value = 0
+	loading_bar.max_value = 100
+	loading_bar.value = 0
+	loading_bar.show_percentage = true
+	loading_bar.visible = false
+	column.add_child(loading_bar)
+
+func _begin_resource_download() -> void:
+	if loading_active:
+		return
+	var existing := FileAccess.open(CONTENT_PATH, FileAccess.READ)
+	if existing != null:
+		existing.close()
+		if ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+			_start_world()
+			return
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_PATH))
+
+	loading_active = true
+	_set_menu_loading(true)
+	loading_label.text = "Подготовка загрузки…"
+	loading_bar.value = 0
+	var folder := ProjectSettings.globalize_path("user://downloads")
+	var make_dir_error := DirAccess.make_dir_recursive_absolute(folder)
+	if make_dir_error != OK and make_dir_error != ERR_ALREADY_EXISTS:
+		_download_failed("Не удалось подготовить память телефона.")
+		return
+
+	download_request = HTTPRequest.new()
+	download_request.timeout = 300.0
+	download_request.download_file = ProjectSettings.globalize_path(CONTENT_PATH)
+	download_request.body_size_limit = 300 * 1024 * 1024
+	add_child(download_request)
+	download_request.request_completed.connect(_on_content_downloaded)
+	var err := download_request.request(CONTENT_URL)
+	if err != OK:
+		_download_failed("Не удалось начать загрузку. Проверь интернет и нажми «Повторить».")
+
+func _on_content_downloaded(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	loading_active = false
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_download_failed("Загрузка не удалась (HTTP %d). Проверь интернет и попробуй ещё раз." % response_code)
+		return
+	loading_bar.value = 100
+	loading_label.text = "Проверка игровых ресурсов…"
+	if not ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+		_download_failed("Пакет ресурсов повреждён. Нажми «Повторить» для новой загрузки.")
+		return
+	if is_instance_valid(download_request):
+		download_request.queue_free()
+	_start_world()
+
+func _download_failed(message: String) -> void:
+	loading_active = false
+	if is_instance_valid(download_request):
+		download_request.queue_free()
+	var file_path := ProjectSettings.globalize_path(CONTENT_PATH)
+	if FileAccess.file_exists(CONTENT_PATH):
+		DirAccess.remove_absolute(file_path)
+	loading_label.text = message
+	loading_bar.visible = false
+	var retry := _make_button("ПОВТОРИТЬ")
+	retry.pressed.connect(_begin_resource_download)
+	(menu_layer.get_child(1).get_child(0) as VBoxContainer).add_child(retry)
+	loading_active = false
+
+func _set_menu_loading(is_loading: bool) -> void:
+	loading_label.visible = true
+	loading_bar.visible = is_loading
+	for child in (menu_layer.get_child(1).get_child(0) as VBoxContainer).get_children():
+		if child is Button:
+			child.disabled = is_loading
+
+func _start_world() -> void:
+	loading_active = false
+	if is_instance_valid(menu_layer):
+		menu_layer.queue_free()
+	_build_world()
+	_build_hud()
+	started = true
+
 func _build_world() -> void:
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
+	var sky := Sky.new()
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.12, 0.22, 0.4)
+	sky_material.sky_horizon_color = Color(0.55, 0.64, 0.72)
+	sky_material.ground_bottom_color = Color(0.08, 0.1, 0.09)
+	sky_material.ground_horizon_color = Color(0.28, 0.32, 0.3)
+	sky.sky_material = sky_material
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.48, 0.55, 0.72)
 	env.ambient_light_energy = 0.7
@@ -59,16 +211,13 @@ func _build_world() -> void:
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
 	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
-
 	for i in range(34):
 		var x := float((i * 17) % 31) - 15.0
 		var z := float((i * 23) % 35) - 17.0
 		if absf(x) < 3.5 and z < 5.0 and z > -16.0:
 			continue
 		_add_tree(Vector3(x, 0, z))
-
 	_add_polyhaven_models()
-
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
@@ -102,7 +251,6 @@ func _add_tree(pos: Vector3) -> void:
 	trunk.position = pos + Vector3(0, 1.2, 0)
 	trunk.material_override = _material(Color(0.25, 0.15, 0.1))
 	add_child(trunk)
-
 	var crown := MeshInstance3D.new()
 	var crown_mesh := SphereMesh.new()
 	crown_mesh.radius = 1.25
@@ -142,63 +290,18 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 		mat.emission_energy_multiplier = 1.4
 	return mat
 
-func _build_menu() -> void:
-	menu_layer = CanvasLayer.new()
-	add_child(menu_layer)
-	var background := ColorRect.new()
-	background.color = Color(0.025, 0.035, 0.075, 0.96)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_layer.add_child(background)
-
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_layer.add_child(center)
-	var column := VBoxContainer.new()
-	column.custom_minimum_size = Vector2(560, 0)
-	column.add_theme_constant_override("separation", 22)
-	center.add_child(column)
-
-	var title := Label.new()
-	title.text = "ECHOES OF\nETERNITY"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 58)
-	title.add_theme_color_override("font_color", Color(0.78, 0.86, 1.0))
-	column.add_child(title)
-
-	var subtitle := Label.new()
-	subtitle.text = "Пробуждение Этерии"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 24)
-	subtitle.add_theme_color_override("font_color", Color(0.55, 0.72, 0.95))
-	column.add_child(subtitle)
-
-	var start_button := _make_button("ИГРАТЬ")
-	start_button.pressed.connect(_start_game)
-	column.add_child(start_button)
-
-	var settings_button := _make_button("НАСТРОЙКИ")
-	settings_button.pressed.connect(func(): _show_message("Настройки появятся в следующем обновлении."))
-	column.add_child(settings_button)
-
-	var note := Label.new()
-	note.text = "Ранний Android-прототип"
-	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	note.add_theme_color_override("font_color", Color(0.62, 0.66, 0.75))
-	column.add_child(note)
-
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
+	hud_layer.layer = 5
 	add_child(hud_layer)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_layer.add_child(root)
-
 	info_label = Label.new()
 	info_label.text = "Лес Этерии"
 	info_label.position = Vector2(24, 28)
 	info_label.add_theme_font_size_override("font_size", 26)
 	root.add_child(info_label)
-
 	joystick = Control.new()
 	joystick.name = "VirtualJoystick"
 	joystick.set_script(load("res://Scripts/virtual_joystick.gd"))
@@ -212,7 +315,6 @@ func _build_hud() -> void:
 	joystick.offset_bottom = -28
 	joystick.z_index = 10
 	root.add_child(joystick)
-
 	var magic := _make_button("ИМПУЛЬС")
 	magic.anchor_left = 1.0
 	magic.anchor_right = 1.0
@@ -224,7 +326,6 @@ func _build_hud() -> void:
 	magic.offset_bottom = -42
 	magic.pressed.connect(_magic_pulse)
 	root.add_child(magic)
-
 	var hint := Label.new()
 	hint.text = "Левая сторона — движение · Правая — обзор"
 	hint.anchor_left = 0.5
@@ -242,15 +343,9 @@ func _build_hud() -> void:
 func _make_button(label_text: String) -> Button:
 	var button := Button.new()
 	button.text = label_text
-	button.custom_minimum_size = Vector2(150, 78)
+	button.custom_minimum_size = Vector2(150, 68)
 	button.add_theme_font_size_override("font_size", 22)
 	return button
-
-
-func _start_game() -> void:
-	started = true
-	menu_layer.visible = false
-	_build_hud()
 
 func _magic_pulse() -> void:
 	if pulse_cooldown > 0.0:
@@ -264,16 +359,18 @@ func _show_message(message: String) -> void:
 	add_child(dialog)
 	dialog.popup_centered()
 
-
 func _add_polyhaven_models() -> void:
 	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
 	if not FileAccess.file_exists(manifest_path):
+		push_warning("Optional environment pack is missing; using fallback forest.")
 		return
 	var file := FileAccess.open(manifest_path, FileAccess.READ)
 	if file == null:
+		push_warning("Could not read the environment asset manifest.")
 		return
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if not parsed is Dictionary or not parsed.has("assets"):
+		push_warning("Environment asset manifest is invalid.")
 		return
 	var tree_scenes: Array[PackedScene] = []
 	var rock_scenes: Array[PackedScene] = []
