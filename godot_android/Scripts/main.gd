@@ -5,7 +5,7 @@ var camera: Camera3D
 var menu_layer: CanvasLayer
 var hud_layer: CanvasLayer
 var info_label: Label
-var pressed := {"forward": false, "back": false, "left": false, "right": false}
+var joystick: Control
 var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
@@ -17,17 +17,14 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not started:
 		return
-	var direction := Vector3.ZERO
-	if pressed["forward"]:
-		direction -= player.global_transform.basis.z
-	if pressed["back"]:
-		direction += player.global_transform.basis.z
-	if pressed["left"]:
-		direction -= player.global_transform.basis.x
-	if pressed["right"]:
-		direction += player.global_transform.basis.x
-	if direction.length() > 0.01:
-		player.global_position += direction.normalized() * 4.0 * delta
+	var stick := Vector2.ZERO
+	if is_instance_valid(joystick):
+		stick = joystick.get("output")
+	var direction := player.global_transform.basis.x * stick.x
+	direction += player.global_transform.basis.z * stick.y
+	direction.y = 0.0
+	if direction.length() > 0.08:
+		player.global_position += direction.normalized() * 4.5 * minf(stick.length(), 1.0) * delta
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -195,28 +192,19 @@ func _build_hud() -> void:
 	info_label.add_theme_font_size_override("font_size", 26)
 	root.add_child(info_label)
 
-	var pad := GridContainer.new()
-	pad.columns = 3
-	pad.position = Vector2(24, 0)
-	pad.anchor_top = 1.0
-	pad.anchor_bottom = 1.0
-	pad.offset_top = -250
-	pad.offset_bottom = -30
-	pad.add_child(_spacer())
-	var up := _make_button("▲")
-	_bind_hold(up, "forward")
-	pad.add_child(up)
-	pad.add_child(_spacer())
-	var left := _make_button("◀")
-	_bind_hold(left, "left")
-	pad.add_child(left)
-	var down := _make_button("▼")
-	_bind_hold(down, "back")
-	pad.add_child(down)
-	var right := _make_button("▶")
-	_bind_hold(right, "right")
-	pad.add_child(right)
-	root.add_child(pad)
+	joystick = Control.new()
+	joystick.name = "VirtualJoystick"
+	joystick.set_script(load("res://Scripts/virtual_joystick.gd"))
+	joystick.anchor_left = 0.0
+	joystick.anchor_right = 0.0
+	joystick.anchor_top = 1.0
+	joystick.anchor_bottom = 1.0
+	joystick.offset_left = 28
+	joystick.offset_right = 220
+	joystick.offset_top = -220
+	joystick.offset_bottom = -28
+	joystick.z_index = 10
+	root.add_child(joystick)
 
 	var magic := _make_button("ИМПУЛЬС")
 	magic.anchor_left = 1.0
@@ -231,16 +219,16 @@ func _build_hud() -> void:
 	root.add_child(magic)
 
 	var hint := Label.new()
-	hint.text = "Проводи пальцем по правой части экрана, чтобы осмотреться"
+	hint.text = "Левая сторона — движение · Правая — обзор"
 	hint.anchor_left = 0.5
 	hint.anchor_right = 1.0
-	hint.anchor_top = 1.0
-	hint.anchor_bottom = 1.0
+	hint.anchor_top = 0.0
+	hint.anchor_bottom = 0.0
 	hint.offset_left = 8
 	hint.offset_right = -18
-	hint.offset_top = -44
-	hint.offset_bottom = -12
-	hint.add_theme_font_size_override("font_size", 14)
+	hint.offset_top = 24
+	hint.offset_bottom = 52
+	hint.add_theme_font_size_override("font_size", 16)
 	hint.add_theme_color_override("font_color", Color(0.85, 0.88, 0.95))
 	root.add_child(hint)
 
