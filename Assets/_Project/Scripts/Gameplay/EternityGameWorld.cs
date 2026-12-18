@@ -242,10 +242,14 @@ public sealed class EternityGameWorld : MonoBehaviour
         obj.transform.position = pos;
         obj.transform.localScale = scale;
         var renderer = obj.GetComponent<Renderer>();
-        var material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
-        if (material.shader == null) material = new Material(Shader.Find("Standard"));
-        material.color = color;
-        renderer.material = material;
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null) shader = Shader.Find("Standard");
+        if (shader != null)
+        {
+            var material = new Material(shader);
+            material.color = color;
+            renderer.material = material;
+        }
         return obj;
     }
 
