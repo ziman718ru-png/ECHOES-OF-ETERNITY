@@ -48,6 +48,7 @@ jobs:
             test -s "$file" || { echo "::error::Missing required project file: $file"; exit 1; }
           done
           grep -F 'gradle_build/use_gradle_build=false' godot_android/export_presets.cfg
+          grep -F 'textures/vram_compression/import_etc2_astc=true' godot_android/project.godot
           if grep -Eq '^gradle_build/(min_sdk|target_sdk)=' godot_android/export_presets.cfg; then
             echo "::error::Custom SDK overrides are not allowed with the prebuilt APK template."
             exit 1
