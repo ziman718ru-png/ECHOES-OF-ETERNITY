@@ -11,6 +11,9 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Check Unity project
         shell: bash
         run: |
@@ -18,9 +21,6 @@ jobs:
             echo "::error::This repository does not yet contain a complete Unity project (ProjectSettings/ProjectVersion.txt is missing). Add the Unity project before running the APK build."
             exit 1
           fi
-
-      - name: Checkout
-        uses: actions/checkout@v4
 
       - name: Build APK
         uses: game-ci/unity-builder@v4
