@@ -17,16 +17,30 @@ var pulse_cooldown := 0.0
 var yaw := 0.0
 var loading_active := false
 
+# Adaptive mobile quality controller.
+var _quality_timer := 0.0
+var _quality_frame_time := 0.0
+var _quality_frames := 0
+var _slow_samples := 0
+var _good_samples := 0
+var _render_scale := 1.0
+var _sun_light: DirectionalLight3D
+var _world_ready := false
+
 func _ready() -> void:
 	_apply_mobile_optimizations()
 	_build_menu()
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = 1.0
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
-	Engine.physics_ticks_per_second = 60
-	ProjectSettings.set_setting("rendering/occlusion_culling/use_occlusion_culling", true)
+	# The current prototype has no physics bodies; 30 Hz avoids unused CPU work.
+	Engine.physics_ticks_per_second = 30
+	# Do not enable occlusion culling without baked occluders; open forest scenes
+	# benefit more from visibility ranges and camera clipping.
 
 func _process(delta: float) -> void:
 	if loading_active and is_instance_valid(download_request):
@@ -39,6 +53,7 @@ func _process(delta: float) -> void:
 			loading_label.text = "Подключение к серверу ресурсов…"
 	if not started:
 		return
+	_update_dynamic_quality(delta)
 	var stick := Vector2.ZERO
 	if is_instance_valid(joystick):
 		stick = joystick.get("output")
@@ -48,6 +63,41 @@ func _process(delta: float) -> void:
 	if direction.length() > 0.08:
 		player.global_position += direction.normalized() * 4.5 * minf(stick.length(), 1.0) * delta
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
+
+func _update_dynamic_quality(delta: float) -> void:
+	_quality_timer += delta
+	_quality_frame_time += delta
+	_quality_frames += 1
+	if _quality_timer < 1.5:
+		return
+	var measured_fps := float(_quality_frames) / maxf(_quality_frame_time, 0.001)
+	_quality_timer = 0.0
+	_quality_frame_time = 0.0
+	_quality_frames = 0
+	if measured_fps < 42.0:
+		_slow_samples += 1
+		_good_samples = 0
+		if _slow_samples >= 2:
+			if _render_scale > 0.74:
+				_render_scale = maxf(0.74, _render_scale - 0.08)
+				get_viewport().scaling_3d_scale = _render_scale
+			elif is_instance_valid(_sun_light) and _sun_light.shadow_enabled:
+				# Keep full shadows on capable phones; disable them only as a last resort.
+				_sun_light.shadow_enabled = false
+			_slow_samples = 0
+	elif measured_fps > 56.0:
+		_good_samples += 1
+		_slow_samples = 0
+		if _good_samples >= 6:
+			if _render_scale < 0.999:
+				_render_scale = minf(1.0, _render_scale + 0.04)
+				get_viewport().scaling_3d_scale = _render_scale
+			elif is_instance_valid(_sun_light) and not _sun_light.shadow_enabled:
+				_sun_light.shadow_enabled = true
+			_good_samples = 0
+	else:
+		_slow_samples = 0
+		_good_samples = 0
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not started:
@@ -186,9 +236,10 @@ func _start_world() -> void:
 	loading_active = false
 	if is_instance_valid(menu_layer):
 		menu_layer.queue_free()
-	_build_world()
+	await _build_world()
 	_build_hud()
 	started = true
+	_world_ready = true
 
 func _build_world() -> void:
 	var environment := WorldEnvironment.new()
@@ -211,22 +262,17 @@ func _build_world() -> void:
 	environment.environment = env
 	add_child(environment)
 
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48, -28, 0)
-	sun.light_energy = 1.15
-sun.shadow_enabled = true
-	add_child(sun)
+	_sun_light = DirectionalLight3D.new()
+	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
+	_sun_light.light_energy = 1.15
+	_sun_light.shadow_enabled = true
+	add_child(_sun_light)
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
 	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
-	var has_detailed_forest := _add_polyhaven_models()
+	var has_detailed_forest: bool = await _add_polyhaven_models()
 	if not has_detailed_forest:
-		for i in range(18):
-			var x := float((i * 17) % 31) - 15.0
-			var z := float((i * 23) % 35) - 17.0
-			if absf(x) < 3.5 and z < 5.0 and z > -16.0:
-				continue
-			_add_tree(Vector3(x, 0, z))
+		_add_fallback_forest()
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
@@ -237,6 +283,7 @@ sun.shadow_enabled = true
 	add_child(player)
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 1.65, 0)
+	camera.far = 78.0
 	camera.current = true
 	player.add_child(camera)
 
@@ -249,6 +296,42 @@ func _add_box(label: String, pos: Vector3, size: Vector3, color: Color) -> void:
 	mesh_node.position = pos
 	mesh_node.material_override = _material(color)
 	add_child(mesh_node)
+
+func _add_fallback_forest() -> void:
+	# Two MultiMesh batches replace dozens of individual MeshInstance nodes.
+	var positions := PackedVector3Array()
+	for i in range(18):
+		var x := float((i * 17) % 31) - 15.0
+		var z := float((i * 23) % 35) - 17.0
+		if absf(x) < 3.5 and z < 5.0 and z > -16.0:
+			continue
+		positions.append(Vector3(x, 0.0, z))
+	if positions.is_empty():
+		return
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.22
+	trunk_mesh.bottom_radius = 0.34
+	trunk_mesh.height = 2.4
+	_add_multimesh_batch(trunk_mesh, _material(Color(0.25, 0.15, 0.1)), positions, Vector3(0.0, 1.2, 0.0), Vector3.ONE, 48.0)
+	var crown_mesh := SphereMesh.new()
+	crown_mesh.radius = 1.25
+	crown_mesh.height = 2.2
+	_add_multimesh_batch(crown_mesh, _material(Color(0.12, 0.32, 0.2)), positions, Vector3(0.0, 2.8, 0.0), Vector3.ONE, 48.0)
+
+func _add_multimesh_batch(mesh: Mesh, material: Material, positions: PackedVector3Array, offset: Vector3, object_scale: Vector3, visible_distance: float) -> void:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = positions.size()
+	for i in range(positions.size()):
+		var basis := Basis.IDENTITY.scaled(object_scale)
+		batch.set_instance_transform(i, Transform3D(basis, positions[i] + offset))
+	var batch_node := MultiMeshInstance3D.new()
+	batch_node.multimesh = batch
+	batch_node.material_override = material
+	batch_node.visibility_range_end = visible_distance
+	batch_node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(batch_node)
 
 func _add_tree(pos: Vector3) -> void:
 	var trunk := MeshInstance3D.new()
@@ -396,28 +479,33 @@ func _add_polyhaven_models() -> bool:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
 	if not tree_scenes.is_empty():
-		for i in range(10):
+		for i in range(6):
 			var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
-			var x := rng.randf_range(-27.0, 27.0)
-			var z := rng.randf_range(-27.0, 22.0)
-			if absf(x) < 5.0 and z < 5.0 and z > -20.0:
+			var x := rng.randf_range(-25.0, 25.0)
+			var z := rng.randf_range(-25.0, 20.0)
+			if absf(x) < 5.0 and z < 5.0 and z > -18.0:
 				x = 8.0 if x >= 0.0 else -8.0
 			instance.position = Vector3(x, 0.0, z)
 			instance.rotation.y = rng.randf_range(0.0, TAU)
-			var scale_value := rng.randf_range(0.8, 1.25)
-			instance.scale = Vector3.ONE * scale_value
-			_add_world_instance(instance, 52.0)
+			instance.scale = Vector3.ONE * rng.randf_range(0.85, 1.2)
+			_add_world_instance(instance, 46.0)
+			# Spread scene instantiation across frames to avoid a single large hitch.
+			await get_tree().process_frame
 	if not rock_scenes.is_empty():
-		for i in range(12):
+		for i in range(7):
 			var instance := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
-			instance.position = Vector3(rng.randf_range(-29.0, 29.0), 0.0, rng.randf_range(-28.0, 25.0))
+			instance.position = Vector3(rng.randf_range(-27.0, 27.0), 0.0, rng.randf_range(-25.0, 23.0))
 			instance.rotation.y = rng.randf_range(0.0, TAU)
-			var scale_value := rng.randf_range(0.45, 1.5)
-			instance.scale = Vector3.ONE * scale_value
-			_add_world_instance(instance, 44.0)
+			instance.scale = Vector3.ONE * rng.randf_range(0.55, 1.25)
+			_add_world_instance(instance, 38.0)
+			await get_tree().process_frame
 	return not tree_scenes.is_empty()
 
 func _add_world_instance(instance: Node3D, visible_distance: float) -> void:
+	if instance is GeometryInstance3D:
+		var root_geometry := instance as GeometryInstance3D
+		root_geometry.visibility_range_end = visible_distance
+		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	for node in instance.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := node as GeometryInstance3D
 		geometry.visibility_range_end = visible_distance
