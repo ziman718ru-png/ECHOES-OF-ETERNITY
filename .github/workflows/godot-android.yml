@@ -2,7 +2,7 @@ name: Godot Android Build and Content Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, android-build]
     paths:
       - "godot_android/**"
       - ".github/workflows/godot-android.yml"
@@ -20,7 +20,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: android-build
 
       - name: Set up Godot and export templates
         uses: chickensoft-games/setup-godot@v1
