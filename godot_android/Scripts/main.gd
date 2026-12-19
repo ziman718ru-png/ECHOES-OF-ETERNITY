@@ -17,6 +17,13 @@ var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
 var loading_active := false
+var menu_diorama: Node3D
+var _menu_time := 0.0
+var _menu_float_nodes: Array[Node3D] = []
+var _menu_float_origins: Array[Vector3] = []
+var _menu_spin_speeds: Array[float] = []
+var _menu_light: DirectionalLight3D
+var _menu_button_tweens: Dictionary = {}
 
 # Adaptive mobile quality controller.
 var _quality_timer := 0.0
@@ -42,10 +49,19 @@ func _ready() -> void:
 	_load_user_settings()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
-	# CI smoke test builds the actual 3D world and imports the bundled models.
+	# CI smoke tests exercise both the imported 3D world and the interactive menu.
 	if "--smoke-world" in OS.get_cmdline_user_args():
 		await _build_world()
 		print("WORLD_SMOKE_TEST_OK")
+		get_tree().quit()
+		return
+	if "--smoke-menu" in OS.get_cmdline_user_args():
+		_build_menu()
+		await get_tree().process_frame
+		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8:
+			print("MENU_SMOKE_TEST_OK")
+		else:
+			push_error("MENU_SMOKE_TEST_FAILED")
 		get_tree().quit()
 		return
 	_build_menu()
@@ -110,6 +126,15 @@ func _apply_mobile_optimizations() -> void:
 	# Compatibility renderer provides frustum culling; explicit distance LOD is used as fallback.
 	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, model: %s, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, model, adapter])
 func _process(delta: float) -> void:
+	if not started and not _menu_float_nodes.is_empty():
+		_menu_time += delta
+		for i in range(_menu_float_nodes.size()):
+			var floating_node: Node3D = _menu_float_nodes[i]
+			if is_instance_valid(floating_node):
+				floating_node.rotation.y += delta * _menu_spin_speeds[i]
+				floating_node.position.y = _menu_float_origins[i].y + sin(_menu_time * 1.15 + float(i) * 1.63) * 0.13
+		if is_instance_valid(_menu_light):
+			_menu_light.light_energy = 1.28 + sin(_menu_time * 0.7) * 0.08
 	if loading_active and is_instance_valid(download_request):
 		var total := download_request.get_body_size()
 		var received := download_request.get_downloaded_bytes()
@@ -179,131 +204,419 @@ func _unhandled_input(event: InputEvent) -> void:
 		yaw -= event.relative.x * 0.004
 
 func _build_menu() -> void:
+	_build_menu_diorama()
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
 	add_child(menu_layer)
 
-	var background := ColorRect.new()
-	background.color = Color(0.018, 0.028, 0.055, 1.0)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_layer.add_child(background)
-
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.10, 0.18, 0.25, 0.28)
-	backdrop.anchor_left = 0.0
-	backdrop.anchor_right = 1.0
-	backdrop.anchor_top = 0.0
-	backdrop.anchor_bottom = 0.58
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gradient_shader := Shader.new()
+	gradient_shader.code = """
+shader_type canvas_item;
+uniform float time = 0.0;
+void fragment() {
+	vec2 uv = UV;
+	vec3 upper = vec3(0.19, 0.10, 0.26);
+	vec3 middle = vec3(0.60, 0.22, 0.37);
+	vec3 lower = vec3(0.96, 0.48, 0.31);
+	vec3 gradient = mix(upper, middle, smoothstep(0.02, 0.68, uv.y));
+	gradient = mix(gradient, lower, smoothstep(0.48, 1.0, uv.y));
+	float warm_glow = exp(-distance(uv, vec2(0.48, 0.43)) * 4.2) * 0.22;
+	float side_glow = exp(-distance(uv, vec2(0.83, 0.63)) * 6.0) * 0.09;
+	gradient += vec3(1.0, 0.39, 0.25) * warm_glow;
+	gradient += vec3(0.46, 0.30, 0.66) * side_glow;
+	float vignette = smoothstep(0.98, 0.25, distance(uv, vec2(0.5, 0.48)));
+	COLOR = vec4(gradient, 0.53 * vignette);
+}
+"""
+	var gradient_material := ShaderMaterial.new()
+	gradient_material.shader = gradient_shader
+	backdrop.material = gradient_material
 	menu_layer.add_child(backdrop)
 
 	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.offset_left = 20
-	center.offset_right = -20
+	center.anchor_left = 0.5
+	center.anchor_right = 0.5
+	center.anchor_top = 0.5
+	center.anchor_bottom = 0.5
+	center.offset_left = -195
+	center.offset_right = 195
+	center.offset_top = -270
+	center.offset_bottom = 220
 	menu_layer.add_child(center)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(minf(440.0, get_viewport().get_visible_rect().size.x - 40.0), 0.0)
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.035, 0.055, 0.09, 0.94)
-	panel_style.border_color = Color(0.24, 0.48, 0.68, 0.72)
-	panel_style.set_border_width_all(1)
-	panel_style.set_corner_radius_all(22)
-	panel_style.content_margin_left = 28
-	panel_style.content_margin_right = 28
-	panel_style.content_margin_top = 34
-	panel_style.content_margin_bottom = 30
-	panel.add_theme_stylebox_override("panel", panel_style)
-	center.add_child(panel)
 
 	var column := VBoxContainer.new()
 	menu_column = column
-	column.add_theme_constant_override("separation", 14)
-	panel.add_child(column)
-
-	var emblem := Label.new()
-	emblem.text = "✦"
-	emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	emblem.add_theme_font_size_override("font_size", 34)
-	emblem.add_theme_color_override("font_color", Color(0.45, 0.78, 1.0))
-	column.add_child(emblem)
+	column.custom_minimum_size = Vector2(minf(370.0, get_viewport().get_visible_rect().size.x - 42.0), 0.0)
+	column.add_theme_constant_override("separation", 9)
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.add_child(column)
 
 	var eyebrow := Label.new()
 	eyebrow.text = "A FANTASY ADVENTURE"
 	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	eyebrow.add_theme_font_size_override("font_size", 12)
-	eyebrow.add_theme_color_override("font_color", Color(0.52, 0.70, 0.83))
+	eyebrow.add_theme_color_override("font_color", Color(1.0, 0.83, 0.77, 0.92))
 	column.add_child(eyebrow)
 
 	var title := Label.new()
 	title.text = "ECHOES OF\nETERNITY"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", Color(0.88, 0.93, 1.0))
+	title.add_theme_font_size_override("font_size", 39)
+	title.add_theme_color_override("font_color", Color(1.0, 0.91, 0.82))
+	title.add_theme_color_override("font_shadow_color", Color(0.22, 0.09, 0.17, 0.8))
+	title.add_theme_constant_override("shadow_offset_x", 2)
+	title.add_theme_constant_override("shadow_offset_y", 3)
 	column.add_child(title)
 
+	var tagline := Label.new()
+	tagline.text = "THE WORLD REMEMBERS"
+	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tagline.add_theme_font_size_override("font_size", 10)
+	tagline.add_theme_color_override("font_color", Color(0.98, 0.75, 0.68, 0.9))
+	column.add_child(tagline)
+
 	var divider := ColorRect.new()
-	divider.custom_minimum_size = Vector2(92, 2)
-	divider.color = Color(0.28, 0.63, 0.86, 0.9)
+	divider.custom_minimum_size = Vector2(70, 2)
+	divider.color = Color(1.0, 0.78, 0.65, 0.86)
 	divider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	column.add_child(divider)
 
-	var subtitle := Label.new()
-	subtitle.text = "Пробудись. Исследуй. Измени Этерию."
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	subtitle.add_theme_font_size_override("font_size", 16)
-	subtitle.add_theme_color_override("font_color", Color(0.67, 0.77, 0.88))
-	column.add_child(subtitle)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 5
+	column.add_child(gap)
 
-	var spacer := Control.new()
-	spacer.custom_minimum_size.y = 12
-	column.add_child(spacer)
+	var new_game := _make_button("НОВОЕ ПУТЕШЕСТВИЕ")
+	new_game.custom_minimum_size = Vector2(0, 54)
+	new_game.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_menu_button(new_game, true)
+	new_game.pressed.connect(_begin_resource_download)
+	_wire_menu_button_animation(new_game)
+	column.add_child(new_game)
 
-	var start_button := _make_button("НАЧАТЬ ПУТЕШЕСТВИЕ")
-	start_button.custom_minimum_size = Vector2(0, 62)
-	start_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var button_style := StyleBoxFlat.new()
-	button_style.bg_color = Color(0.12, 0.38, 0.58, 1.0)
-	button_style.border_color = Color(0.38, 0.72, 0.92, 1.0)
-	button_style.set_border_width_all(1)
-	button_style.set_corner_radius_all(13)
-	button_style.content_margin_top = 10
-	button_style.content_margin_bottom = 10
-	start_button.add_theme_stylebox_override("normal", button_style)
-	var hover_style := button_style.duplicate() as StyleBoxFlat
-	hover_style.bg_color = Color(0.16, 0.48, 0.69, 1.0)
-	start_button.add_theme_stylebox_override("hover", hover_style)
-	start_button.add_theme_stylebox_override("pressed", hover_style)
-	start_button.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
-	start_button.add_theme_font_size_override("font_size", 17)
-	start_button.pressed.connect(_begin_resource_download)
-	column.add_child(start_button)
+	var settings_button := _make_button("НАСТРОЙКИ")
+	settings_button.custom_minimum_size = Vector2(0, 50)
+	settings_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_menu_button(settings_button, false)
+	settings_button.pressed.connect(_open_menu_settings)
+	_wire_menu_button_animation(settings_button)
+	column.add_child(settings_button)
+
+	var credits_button := _make_button("АВТОРЫ")
+	credits_button.custom_minimum_size = Vector2(0, 50)
+	credits_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_menu_button(credits_button, false)
+	credits_button.pressed.connect(_open_credits)
+	_wire_menu_button_animation(credits_button)
+	column.add_child(credits_button)
+
+	var quit_button := _make_button("ВЫЙТИ")
+	quit_button.custom_minimum_size = Vector2(0, 50)
+	quit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_menu_button(quit_button, false)
+	quit_button.pressed.connect(_exit_game)
+	_wire_menu_button_animation(quit_button)
+	column.add_child(quit_button)
 
 	var footer := Label.new()
-	footer.text = "ANDROID  •  EARLY ACCESS"
+	footer.text = "ANDROID  •  EARLY ACCESS  •  v0.2"
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	footer.add_theme_font_size_override("font_size", 10)
-	footer.add_theme_color_override("font_color", Color(0.42, 0.52, 0.63))
+	footer.add_theme_color_override("font_color", Color(1.0, 0.83, 0.76, 0.75))
 	column.add_child(footer)
 
 	loading_label = Label.new()
 	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	loading_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	loading_label.add_theme_font_size_override("font_size", 15)
-	loading_label.add_theme_color_override("font_color", Color(0.75, 0.87, 0.96))
+	loading_label.add_theme_font_size_override("font_size", 13)
+	loading_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.87))
 	loading_label.visible = false
 	column.add_child(loading_label)
 
 	loading_bar = ProgressBar.new()
-	loading_bar.custom_minimum_size = Vector2(0, 12)
+	loading_bar.custom_minimum_size = Vector2(0, 10)
 	loading_bar.min_value = 0
 	loading_bar.max_value = 100
 	loading_bar.value = 0
 	loading_bar.show_percentage = true
 	loading_bar.visible = false
 	column.add_child(loading_bar)
+
+func _build_menu_diorama() -> void:
+	menu_diorama = Node3D.new()
+	menu_diorama.name = "AnimatedMenuDiorama"
+	add_child(menu_diorama)
+
+	var world_environment := WorldEnvironment.new()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.20, 0.10, 0.25)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.72, 0.48, 0.62)
+	environment.ambient_light_energy = 0.82
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	world_environment.environment = environment
+	menu_diorama.add_child(world_environment)
+
+	_menu_light = DirectionalLight3D.new()
+	_menu_light.rotation_degrees = Vector3(-38, -28, 0)
+	_menu_light.light_color = Color(1.0, 0.72, 0.57)
+	_menu_light.light_energy = 1.28
+	_menu_light.shadow_enabled = false
+	menu_diorama.add_child(_menu_light)
+
+	var fill_light := OmniLight3D.new()
+	fill_light.position = Vector3(-5.0, 4.0, 5.0)
+	fill_light.light_color = Color(0.53, 0.48, 1.0)
+	fill_light.light_energy = 1.1
+	fill_light.omni_range = 18.0
+	fill_light.shadow_enabled = false
+	menu_diorama.add_child(fill_light)
+
+	var camera_3d := Camera3D.new()
+	camera_3d.position = Vector3(0.0, 5.0, 20.0)
+	camera_3d.fov = 49.0
+	camera_3d.look_at(Vector3(0.0, -0.65, 0.0), Vector3.UP)
+	camera_3d.current = true
+	menu_diorama.add_child(camera_3d)
+
+	var underside := CylinderMesh.new()
+	underside.top_radius = 1.8
+	underside.bottom_radius = 3.15
+	underside.height = 2.7
+	underside.radial_segments = 10
+	_add_menu_mesh(menu_diorama, underside, Vector3(0, -3.55, 0), _material(Color(0.27, 0.19, 0.28)), Vector3.ONE, Vector3.ZERO, "FloatingIslandRock")
+
+	var stone_shelf := CylinderMesh.new()
+	stone_shelf.top_radius = 6.35
+	stone_shelf.bottom_radius = 6.0
+	stone_shelf.height = 0.78
+	stone_shelf.radial_segments = 14
+	_add_menu_mesh(menu_diorama, stone_shelf, Vector3(0, -2.02, 0), _material(Color(0.49, 0.34, 0.39)), Vector3.ONE, Vector3.ZERO, "IslandStoneShelf")
+
+	var top_grass := CylinderMesh.new()
+	top_grass.top_radius = 6.28
+	top_grass.bottom_radius = 6.24
+	top_grass.height = 0.18
+	top_grass.radial_segments = 18
+	_add_menu_mesh(menu_diorama, top_grass, Vector3(0, -1.55, 0), _material(Color(0.35, 0.34, 0.25)), Vector3.ONE, Vector3.ZERO, "IslandMossTop")
+
+	# Ruined monoliths frame a suspended, glowing ancient gateway.
+	var tower_positions: Array[Vector3] = [Vector3(-3.55, 0.15, -0.15), Vector3(3.55, 0.55, -0.45), Vector3(-5.15, -0.45, 0.55), Vector3(5.1, -0.15, 0.6)]
+	var tower_heights: Array[float] = [3.7, 4.2, 2.45, 2.8]
+	for i in range(tower_positions.size()):
+		var tower_mesh := CylinderMesh.new()
+		tower_mesh.top_radius = 0.43 if i < 2 else 0.34
+		tower_mesh.bottom_radius = 0.72 if i < 2 else 0.55
+		tower_mesh.height = tower_heights[i]
+		tower_mesh.radial_segments = 6
+		_add_menu_mesh(menu_diorama, tower_mesh, tower_positions[i], _material(Color(0.62, 0.43, 0.48) if i % 2 == 0 else Color(0.54, 0.39, 0.48)), Vector3.ONE, Vector3(0, 0, float(i) * 7.0), "AncientMonolith")
+
+		var cap := BoxMesh.new()
+		cap.size = Vector3(1.12, 0.25, 1.1)
+		_add_menu_mesh(menu_diorama, cap, tower_positions[i] + Vector3(0, tower_heights[i] * 0.5, 0), _material(Color(0.76, 0.55, 0.52)), Vector3.ONE, Vector3(0, 0, 0), "BrokenStoneCap")
+
+	var arch_pillar := CylinderMesh.new()
+	arch_pillar.top_radius = 0.30
+	arch_pillar.bottom_radius = 0.43
+	arch_pillar.height = 2.45
+	arch_pillar.radial_segments = 7
+	for side in [-1.0, 1.0]:
+		_add_menu_mesh(menu_diorama, arch_pillar, Vector3(side * 1.05, -0.23, -0.7), _material(Color(0.70, 0.49, 0.52)), Vector3.ONE, Vector3.ZERO, "GatewayPillar")
+	var arch_top := BoxMesh.new()
+	arch_top.size = Vector3(2.55, 0.42, 0.58)
+	_add_menu_mesh(menu_diorama, arch_top, Vector3(0, 1.0, -0.7), _material(Color(0.72, 0.48, 0.51)), Vector3.ONE, Vector3(0, 0, -3.0), "GatewayLintel")
+
+	var gateway_ring := TorusMesh.new()
+	gateway_ring.inner_radius = 0.88
+	gateway_ring.outer_radius = 0.98
+	var ring_material := _material(Color(0.50, 0.84, 1.0), true)
+	ring_material.emission_energy_multiplier = 1.7
+	_add_menu_mesh(menu_diorama, gateway_ring, Vector3(0, 0.55, -1.02), ring_material, Vector3(1.0, 1.25, 1.0), Vector3(90, 0, 0), "FloatingGatewayRing")
+
+	# Angular fragments drift gently around the island to give the menu depth.
+	for i in range(9):
+		var fragment_mesh := SphereMesh.new()
+		fragment_mesh.radial_segments = 6
+		fragment_mesh.rings = 4
+		fragment_mesh.radius = 0.75
+		fragment_mesh.height = 1.25
+		var angle := TAU * float(i) / 9.0
+		var fragment_pos := Vector3(cos(angle) * (5.8 + float(i % 3) * 0.8), rng_safe_lerp(0.0, 3.4, float(i % 4) / 3.0), sin(angle) * 2.8 - 0.8)
+		var fragment := _add_menu_mesh(menu_diorama, fragment_mesh, fragment_pos, _material(Color(0.55, 0.39, 0.50)), Vector3(0.55, 1.1, 0.62), Vector3(0, float(i) * 19.0, float(i) * 8.0), "FloatingStoneFragment")
+		_menu_float_nodes.append(fragment)
+		_menu_float_origins.append(fragment.position)
+		_menu_spin_speeds.append(0.06 if i % 2 == 0 else -0.05)
+
+	var sparkle_material := _material(Color(0.55, 0.84, 1.0), true)
+	sparkle_material.emission_energy_multiplier = 2.0
+	for i in range(18):
+		var sparkle_mesh := SphereMesh.new()
+		sparkle_mesh.radial_segments = 5
+		sparkle_mesh.rings = 3
+		sparkle_mesh.radius = 0.045 if i % 3 else 0.075
+		var angle := TAU * float(i) / 18.0
+		var sparkle_pos := Vector3(cos(angle) * rng_safe_lerp(2.2, 7.2, float((i * 7) % 18) / 18.0), rng_safe_lerp(-0.25, 3.6, float((i * 5) % 18) / 18.0), -1.7 + sin(angle) * 2.4)
+		var sparkle := _add_menu_mesh(menu_diorama, sparkle_mesh, sparkle_pos, sparkle_material, Vector3.ONE, Vector3.ZERO, "MagicSparkle")
+		_menu_float_nodes.append(sparkle)
+		_menu_float_origins.append(sparkle.position)
+		_menu_spin_speeds.append(0.12 if i % 2 == 0 else -0.1)
+
+func rng_safe_lerp(from_value: float, to_value: float, weight: float) -> float:
+	return lerpf(from_value, to_value, clampf(weight, 0.0, 1.0))
+
+func _add_menu_mesh(parent: Node3D, mesh: Mesh, position_value: Vector3, material: Material, scale_value: Vector3 = Vector3.ONE, rotation_value: Vector3 = Vector3.ZERO, node_name: String = "MenuMesh") -> MeshInstance3D:
+	var mesh_node := MeshInstance3D.new()
+	mesh_node.name = node_name
+	mesh_node.mesh = mesh
+	mesh_node.position = position_value
+	mesh_node.scale = scale_value
+	mesh_node.rotation_degrees = rotation_value
+	mesh_node.material_override = material
+	mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mesh_node)
+	return mesh_node
+
+func _style_menu_button(button: Button, primary: bool) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(2)
+	normal.content_margin_left = 14
+	normal.content_margin_right = 14
+	normal.content_margin_top = 8
+	normal.content_margin_bottom = 8
+	if primary:
+		normal.bg_color = Color(0.97, 0.88, 0.79, 0.96)
+		normal.border_color = Color(1.0, 0.96, 0.88, 1.0)
+		button.add_theme_color_override("font_color", Color(0.19, 0.12, 0.17))
+		button.add_theme_color_override("font_hover_color", Color(0.12, 0.08, 0.13))
+	else:
+		normal.bg_color = Color(0.22, 0.13, 0.19, 0.20)
+		normal.border_color = Color(1.0, 0.88, 0.80, 0.72)
+		button.add_theme_color_override("font_color", Color(1.0, 0.91, 0.85))
+		button.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.94))
+	var hover := normal.duplicate() as StyleBoxFlat
+	if primary:
+		hover.bg_color = Color(1.0, 0.95, 0.88, 1.0)
+	else:
+		hover.bg_color = Color(0.85, 0.60, 0.55, 0.30)
+		hover.border_color = Color(1.0, 0.96, 0.89, 1.0)
+	var pressed := hover.duplicate() as StyleBoxFlat
+	pressed.bg_color = hover.bg_color.darkened(0.08)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", hover)
+	button.add_theme_font_size_override("font_size", 15)
+
+func _wire_menu_button_animation(button: Button) -> void:
+	button.pivot_offset = button.size * 0.5
+	button.resized.connect(func() -> void: button.pivot_offset = button.size * 0.5)
+	button.mouse_entered.connect(_on_menu_button_hovered.bind(button))
+	button.mouse_exited.connect(_on_menu_button_exited.bind(button))
+	button.button_down.connect(_on_menu_button_pressed.bind(button))
+	button.button_up.connect(_on_menu_button_released.bind(button))
+
+func _animate_menu_button(button: Button, target_scale: float, duration: float) -> void:
+	var key := button.get_instance_id()
+	var previous := _menu_button_tweens.get(key) as Tween
+	if previous != null and previous.is_running():
+		previous.kill()
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_BACK)
+	tween.set_ease(Tween.EASE_OUT)
+	_menu_button_tweens[key] = tween
+	tween.tween_property(button, "scale", Vector2.ONE * target_scale, duration)
+
+func _on_menu_button_hovered(button: Button) -> void:
+	_play_ui_sound("hover")
+	_animate_menu_button(button, 1.035, 0.13)
+
+func _on_menu_button_exited(button: Button) -> void:
+	_animate_menu_button(button, 1.0, 0.16)
+
+func _on_menu_button_pressed(button: Button) -> void:
+	_play_ui_sound("click")
+	_animate_menu_button(button, 0.975, 0.07)
+
+func _on_menu_button_released(button: Button) -> void:
+	_animate_menu_button(button, 1.025, 0.13)
+
+func _play_ui_sound(kind: String = "click") -> void:
+	var sample_rate := 22050
+	var duration := 0.075
+	var start_frequency := 330.0
+	var end_frequency := 230.0
+	var volume := 0.16
+	match kind:
+		"hover":
+			duration = 0.055
+			start_frequency = 760.0
+			end_frequency = 980.0
+			volume = 0.075
+		"confirm":
+			duration = 0.16
+			start_frequency = 520.0
+			end_frequency = 940.0
+			volume = 0.13
+		"back":
+			duration = 0.12
+			start_frequency = 560.0
+			end_frequency = 290.0
+			volume = 0.12
+		"click":
+			duration = 0.07
+			start_frequency = 390.0
+			end_frequency = 250.0
+			volume = 0.12
+	var sample_count := int(float(sample_rate) * duration)
+	var audio_data := PackedByteArray()
+	audio_data.resize(sample_count * 2)
+	var phase := 0.0
+	for i in range(sample_count):
+		var t := float(i) / float(sample_count)
+		var frequency := lerpf(start_frequency, end_frequency, t)
+		phase += TAU * frequency / float(sample_rate)
+		var envelope := pow(1.0 - t, 2.1)
+		var wave := (sin(phase) + sin(phase * 2.01) * 0.18) * envelope * volume
+		audio_data.encode_s16(i * 2, int(clampf(wave, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = audio_data
+	var sound_player := AudioStreamPlayer.new()
+	sound_player.stream = stream
+	sound_player.volume_db = -7.0
+	add_child(sound_player)
+	sound_player.finished.connect(sound_player.queue_free)
+	sound_player.play()
+
+func _open_menu_settings() -> void:
+	_play_ui_sound("back")
+	var dialog := AcceptDialog.new()
+	dialog.title = "НАСТРОЙКИ"
+	dialog.dialog_text = "Графика автоматически подбирается под возможности телефона.\n\nПрофиль: %s\nЦелевая частота: %d–%d FPS\n\nПлавность движения можно изменить в настройках графики после входа в игру." % [_quality_profile_name.to_upper(), int(_target_low_fps), int(_target_high_fps)]
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(430, 250))
+
+func _open_credits() -> void:
+	_play_ui_sound("back")
+	var dialog := AcceptDialog.new()
+	dialog.title = "АВТОРЫ И РЕСУРСЫ"
+	dialog.dialog_text = "ECHOES OF ETERNITY\nОригинальная разработка и игровые системы.\n\nQuaternius — Stylized Nature MegaKit (CC0 1.0).\nPoly Haven — модели окружения (CC0 1.0).\n\nЗвуки интерфейса создаются процедурно."
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(460, 270))
+
+func _exit_game() -> void:
+	_play_ui_sound("back")
+	get_tree().quit()
 
 func _begin_resource_download() -> void:
 	if loading_active:
@@ -375,6 +688,11 @@ func _start_world() -> void:
 	loading_active = false
 	if is_instance_valid(menu_layer):
 		menu_layer.queue_free()
+	if is_instance_valid(menu_diorama):
+		menu_diorama.queue_free()
+	_menu_float_nodes.clear()
+	_menu_float_origins.clear()
+	_menu_spin_speeds.clear()
 	await _build_world()
 	_build_hud()
 	started = true
@@ -418,7 +736,6 @@ func _build_world() -> void:
 	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
 	# Batched low-cost forest is always present; a small number of detailed
 	# foreground assets add visual variety without flooding mobile draw calls.
-	_add_fallback_forest()
 	await _add_polyhaven_models()
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
@@ -629,6 +946,8 @@ func _make_button(label_text: String) -> Button:
 	button.text = label_text
 	button.custom_minimum_size = Vector2(150, 68)
 	button.add_theme_font_size_override("font_size", 22)
+	button.button_down.connect(_play_ui_sound.bind("click"))
+	button.pressed.connect(_play_ui_sound.bind("confirm"))
 	return button
 
 func _magic_pulse() -> void:
@@ -646,7 +965,7 @@ func _show_message(message: String) -> void:
 func _add_polyhaven_models() -> bool:
 	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
 	if not FileAccess.file_exists(manifest_path):
-		push_warning("Optional environment pack is missing; using fallback forest.")
+		push_warning("Optional Poly Haven environment pack is missing.")
 		return false
 	var file := FileAccess.open(manifest_path, FileAccess.READ)
 	if file == null:
@@ -656,9 +975,10 @@ func _add_polyhaven_models() -> bool:
 	if not parsed is Dictionary or not parsed.has("assets"):
 		push_warning("Environment asset manifest is invalid.")
 		return false
+
 	var tree_scenes: Array[PackedScene] = []
+	var foliage_scenes: Array[PackedScene] = []
 	var rock_scenes: Array[PackedScene] = []
-	# Prefer the hand-picked CC0 stylized tree pack over photorealistic fallback models.
 	var stylized_manifest_path := "res://Assets/StylizedTrees/tree_manifest.json"
 	if FileAccess.file_exists(stylized_manifest_path):
 		var stylized_file := FileAccess.open(stylized_manifest_path, FileAccess.READ)
@@ -666,54 +986,88 @@ func _add_polyhaven_models() -> bool:
 			var stylized_data: Variant = JSON.parse_string(stylized_file.get_as_text())
 			if stylized_data is Dictionary:
 				for model_path in stylized_data.get("trees", []):
-					var stylized_scene := load(str(model_path)) as PackedScene
-					if stylized_scene != null:
-						tree_scenes.append(stylized_scene)
+					var tree_scene := load(str(model_path)) as PackedScene
+					if tree_scene != null:
+						tree_scenes.append(tree_scene)
+				for model_path in stylized_data.get("foliage", []):
+					var foliage_scene := load(str(model_path)) as PackedScene
+					if foliage_scene != null:
+						foliage_scenes.append(foliage_scene)
 
+	# Keep the existing Poly Haven rock models; use their trees/plants only as a safe fallback.
 	for asset in parsed["assets"]:
 		if not asset is Dictionary or not asset.has("model"):
 			continue
 		var packed := load(str(asset["model"])) as PackedScene
 		if packed == null:
 			continue
-		if str(asset.get("role", "")) == "tree":
-			if tree_scenes.is_empty():
-				tree_scenes.append(packed)
-		elif str(asset.get("role", "")) in ["rock", "plant"]:
+		var role := str(asset.get("role", ""))
+		if role == "tree" and tree_scenes.is_empty():
+			tree_scenes.append(packed)
+		elif role == "rock":
 			rock_scenes.append(packed)
+		elif role == "plant" and foliage_scenes.is_empty():
+			foliage_scenes.append(packed)
+
+	if tree_scenes.is_empty():
+		push_warning("No imported tree models were found; the forest will be sparse.")
+		return false
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
-	if not tree_scenes.is_empty():
-		for i in range(5):
-			var instance := tree_scenes[i % tree_scenes.size()].instantiate()
-			var x := rng.randf_range(-25.0, 25.0)
-			var z := rng.randf_range(-25.0, 20.0)
-			if absf(x) < 5.0 and z < 5.0 and z > -18.0:
-				x = 8.0 if x >= 0.0 else -8.0
-			instance.position = Vector3(x, 0.0, z)
-			instance.rotation.y = rng.randf_range(0.0, TAU)
-			instance.scale = Vector3.ONE * rng.randf_range(0.85, 1.2)
-			_add_world_instance(instance, LOD_FAR_DISTANCE, "tree")
-			# Spread scene instantiation across frames to avoid a single large hitch.
+	var tree_count := 16 if _quality_profile_name == "performance" else (24 if _quality_profile_name == "balanced" else 30)
+	for i in range(tree_count):
+		var x := rng.randf_range(-30.0, 30.0)
+		var z := rng.randf_range(-29.0, 23.0)
+		for attempt in range(12):
+			if not (absf(x) < 4.7 and z < 7.0 and z > -20.0):
+				break
+			x = rng.randf_range(-30.0, 30.0)
+			z = rng.randf_range(-29.0, 23.0)
+		var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
+		instance.position = Vector3(x, 0.0, z)
+		instance.rotation.y = rng.randf_range(0.0, TAU)
+		instance.scale = Vector3.ONE * rng.randf_range(0.72, 1.16)
+		_add_world_instance(instance, LOD_FAR_DISTANCE, "tree")
+		await get_tree().process_frame
+
+	if not foliage_scenes.is_empty():
+		var foliage_count := 22 if _quality_profile_name == "performance" else (36 if _quality_profile_name == "balanced" else 52)
+		for i in range(foliage_count):
+			var x := rng.randf_range(-31.0, 31.0)
+			var z := rng.randf_range(-29.0, 23.0)
+			for attempt in range(12):
+				if not (absf(x) < 3.5 and z < 7.0 and z > -20.0):
+					break
+				x = rng.randf_range(-31.0, 31.0)
+				z = rng.randf_range(-29.0, 23.0)
+			var plant := foliage_scenes[rng.randi_range(0, foliage_scenes.size() - 1)].instantiate()
+			plant.position = Vector3(x, 0.0, z)
+			plant.rotation.y = rng.randf_range(0.0, TAU)
+			plant.scale = Vector3.ONE * rng.randf_range(0.62, 1.28)
+			_add_world_instance(plant, 25.0, "foliage")
 			await get_tree().process_frame
+
 	if not rock_scenes.is_empty():
-		for i in range(4):
-			var instance := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
-			instance.position = Vector3(rng.randf_range(-27.0, 27.0), 0.0, rng.randf_range(-25.0, 23.0))
-			instance.rotation.y = rng.randf_range(0.0, TAU)
-			instance.scale = Vector3.ONE * rng.randf_range(0.55, 1.25)
-			_add_world_instance(instance, 30.0, "rock")
+		for i in range(5):
+			var rock := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
+			rock.position = Vector3(rng.randf_range(-28.0, 28.0), 0.0, rng.randf_range(-26.0, 23.0))
+			rock.rotation.y = rng.randf_range(0.0, TAU)
+			rock.scale = Vector3.ONE * rng.randf_range(0.62, 1.3)
+			_add_world_instance(rock, 30.0, "rock")
 			await get_tree().process_frame
-	return not tree_scenes.is_empty()
+
+	print("Environment models: %d tree variants, %d foliage variants, %d rock models." % [tree_scenes.size(), foliage_scenes.size(), rock_scenes.size()])
+	return true
 
 func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: String) -> void:
-	# High-detail imported model is only drawn in the near field.
-	_set_geometry_visibility(instance, 2.0, LOD_NEAR_DISTANCE)
+	# Detailed imported nature models are shown close to the camera; simple LODs take over farther away.
+	var near_distance := 13.0 if lod_type == "foliage" else LOD_NEAR_DISTANCE
+	_set_geometry_visibility(instance, 1.5, near_distance)
 	add_child(instance)
-	# A cheap primitive silhouette replaces the imported mesh at medium range.
 	var lod := _make_mobile_lod_proxy(lod_type)
 	lod.transform = instance.transform
-	_set_geometry_visibility(lod, LOD_NEAR_DISTANCE, visible_distance)
+	_set_geometry_visibility(lod, near_distance, visible_distance)
 	add_child(lod)
 
 func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: float) -> void:
@@ -733,7 +1087,19 @@ func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: 
 func _make_mobile_lod_proxy(lod_type: String) -> Node3D:
 	var proxy := Node3D.new()
 	proxy.name = "MobileLOD_" + lod_type
-	if lod_type == "tree":
+	if lod_type == "foliage":
+		var foliage := MeshInstance3D.new()
+		var foliage_mesh := SphereMesh.new()
+		foliage_mesh.radial_segments = 5
+		foliage_mesh.rings = 3
+		foliage_mesh.radius = 0.55
+		foliage_mesh.height = 0.8
+		foliage.mesh = foliage_mesh
+		foliage.position.y = 0.38
+		foliage.scale = Vector3(1.25, 0.72, 1.0)
+		foliage.material_override = _material(Color(0.28, 0.42, 0.25))
+		proxy.add_child(foliage)
+	elif lod_type == "tree":
 		var trunk := MeshInstance3D.new()
 		var trunk_mesh := CylinderMesh.new()
 		trunk_mesh.top_radius = 0.16
