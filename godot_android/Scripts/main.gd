@@ -1539,6 +1539,70 @@ func _play_combo_animation(stage: int) -> void:
 		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3.ZERO, 0.18)
 	_play_ui_sound("confirm")
 
+func _play_cube_death(enemy: Node3D, enemy_index: int) -> void:
+	if not is_instance_valid(enemy):
+		return
+	var origin := enemy.global_position
+	var palette := [
+		Color(0.20, 0.88, 1.0),
+		Color(0.55, 0.42, 1.0),
+		Color(1.0, 0.58, 0.25)
+	]
+	var accent: Color = palette[enemy_index % palette.size()]
+	var debris := Node3D.new()
+	debris.name = "CubeDeathEffect_%d" % enemy_index
+	debris.global_position = origin
+	add_child(debris)
+	# A different stylized breakup for each cube: collapse, radial fracture, or rising dissolve.
+	for piece_index in range(9):
+		var shard := MeshInstance3D.new()
+		var shard_mesh := BoxMesh.new()
+		var width := 0.13 + float((piece_index * 3 + enemy_index) % 4) * 0.045
+		shard_mesh.size = Vector3(width, width * (0.8 + float(piece_index % 3) * 0.25), width)
+		shard.mesh = shard_mesh
+		shard.material_override = _material(accent.lerp(Color(0.70, 0.94, 1.0), float(piece_index % 3) * 0.20), true)
+		var angle := TAU * float(piece_index) / 9.0 + float(enemy_index) * 0.47
+		shard.position = Vector3(cos(angle) * 0.24, float(piece_index % 3) * 0.16 - 0.16, sin(angle) * 0.24)
+		debris.add_child(shard)
+		var destination := Vector3(cos(angle) * (0.65 + float(enemy_index % 2) * 0.2), -0.75 + float(piece_index % 4) * 0.17, sin(angle) * (0.65 + float(enemy_index % 2) * 0.2))
+		var shard_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		if enemy_index % 3 == 0:
+			shard_tween.tween_property(shard, "position", shard.position * 0.18, 0.18)
+			shard_tween.tween_property(shard, "scale", Vector3.ZERO, 0.30)
+		elif enemy_index % 3 == 1:
+			shard_tween.tween_property(shard, "position", destination, 0.42)
+			shard_tween.parallel().tween_property(shard, "rotation", Vector3(angle, angle * 1.7, -angle), 0.42)
+			shard_tween.tween_property(shard, "scale", Vector3.ZERO, 0.22)
+		else:
+			shard_tween.tween_property(shard, "position", Vector3(cos(angle) * 0.35, 1.0 + float(piece_index % 4) * 0.20, sin(angle) * 0.35), 0.50)
+			shard_tween.parallel().tween_property(shard, "scale", Vector3.ZERO, 0.50)
+		# Small glowing motes make the breakup readable without heavy particle simulation.
+		var mote := MeshInstance3D.new()
+		var mote_mesh := SphereMesh.new()
+		mote_mesh.radius = 0.045
+		mote_mesh.height = 0.09
+		mote.mesh = mote_mesh
+		mote.material_override = _material(Color(0.72, 0.96, 1.0), true)
+		mote.position = shard.position
+		debris.add_child(mote)
+		var mote_tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		mote_tween.tween_property(mote, "position", Vector3(cos(angle) * 0.9, 0.6 + float(piece_index % 3) * 0.22, sin(angle) * 0.9), 0.48)
+		mote_tween.parallel().tween_property(mote, "scale", Vector3.ZERO, 0.48)
+		mote_tween.tween_callback(mote.queue_free)
+	var body_tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	if enemy_index % 3 == 0:
+		body_tween.tween_property(enemy, "scale", Vector3(1.18, 0.08, 1.18), 0.20)
+	elif enemy_index % 3 == 1:
+		body_tween.tween_property(enemy, "rotation", Vector3(0.8, 0.0, 0.7), 0.22)
+		body_tween.parallel().tween_property(enemy, "position:y", origin.y - 0.55, 0.22)
+	else:
+		body_tween.tween_property(enemy, "position:y", origin.y + 0.9, 0.30)
+		body_tween.parallel().tween_property(enemy, "scale", Vector3(0.25, 0.25, 0.25), 0.30)
+	body_tween.tween_callback(enemy.queue_free)
+	var cleanup := create_tween()
+	cleanup.tween_interval(0.85)
+	cleanup.tween_callback(debris.queue_free)
+
 func _apply_enemy_damage(index: int, damage: int) -> void:
 	if index < 0 or index >= enemies.size():
 		return
@@ -1570,7 +1634,7 @@ func _apply_enemy_damage(index: int, damage: int) -> void:
 	spark_tween.parallel().tween_property(spark, "position:y", spark.position.y + 0.32, 0.16)
 	spark_tween.tween_callback(spark.queue_free)
 	if remaining_hp <= 0:
-		enemy.queue_free()
+		_play_cube_death(enemy, index)
 		var remaining := 0
 		for check in enemies:
 			if int(check.get("hp", 0)) > 0:
