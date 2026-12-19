@@ -1160,44 +1160,54 @@ void fragment() {
 	grass_material.shader = grass_shader
 	floor_mesh.material_override = grass_material
 	add_child(floor_mesh)
-	var road := MeshInstance3D.new()
-	road.name = "WindingAncientRoad"
-	var mesh := ArrayMesh.new()
-	var vertices := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	for i in range(49):
-		var z := 9.0 - float(i)*0.58
-		var bend := sin(float(i)*0.13)*1.2
-		var width := 2.0 + sin(float(i)*0.31)*0.22
-		vertices.append(Vector3(bend-width,0.025,z))
-		vertices.append(Vector3(bend+width,0.025,z))
-		uvs.append(Vector2(0,float(i)*0.18))
-		uvs.append(Vector2(1,float(i)*0.18))
-		if i < 48:
-			var k := i*2
-			indices.append_array(PackedInt32Array([k,k+1,k+2,k+1,k+3,k+2]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	road.mesh = mesh
-	var dirt_shader := Shader.new()
-	dirt_shader.code = """
-shader_type spatial;
-render_mode unshaded;
-void fragment(){
- float grain=fract(sin(dot(floor(UV*vec2(34.0,190.0)),vec2(12.9898,78.233)))*43758.5453);
- ALBEDO=mix(vec3(0.27,0.20,0.14),vec3(0.42,0.31,0.20),grain*0.75);
- ROUGHNESS=1.0;
-}
-"""
-	var dirt_material := ShaderMaterial.new()
-	dirt_material.shader = dirt_shader
-	road.material_override = dirt_material
-	add_child(road)
+	var path_scene := load("res://Assets/World/MedievalDirtPathTile.glb") as PackedScene
+	if path_scene != null:
+		for i in range(7):
+			var tile := path_scene.instantiate() as Node3D
+			tile.position = Vector3(sin(float(i)*0.35)*0.55,0.0,7.0-float(i)*4.0)
+			tile.rotation.y = sin(float(i)*0.35)*0.10
+			_set_geometry_visibility(tile,1.0,34.0)
+			add_child(tile)
+	else:
+		var road := MeshInstance3D.new()
+		road.name = "WindingAncientRoad"
+		var mesh := ArrayMesh.new()
+		var vertices := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var indices := PackedInt32Array()
+		for i in range(49):
+			var z := 9.0 - float(i)*0.58
+			var bend := sin(float(i)*0.13)*1.2
+			var width := 2.0 + sin(float(i)*0.31)*0.22
+			vertices.append(Vector3(bend-width,0.025,z))
+			vertices.append(Vector3(bend+width,0.025,z))
+			uvs.append(Vector2(0,float(i)*0.18))
+			uvs.append(Vector2(1,float(i)*0.18))
+			if i < 48:
+				var k := i*2
+				indices.append_array(PackedInt32Array([k,k+1,k+2,k+1,k+3,k+2]))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_INDEX] = indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		road.mesh = mesh
+		var dirt_shader := Shader.new()
+		dirt_shader.code = """
+	shader_type spatial;
+	render_mode unshaded;
+	void fragment(){
+	 float grain=fract(sin(dot(floor(UV*vec2(34.0,190.0)),vec2(12.9898,78.233)))*43758.5453);
+	 ALBEDO=mix(vec3(0.27,0.20,0.14),vec3(0.42,0.31,0.20),grain*0.75);
+	 ROUGHNESS=1.0;
+	}
+	"""
+		var dirt_material := ShaderMaterial.new()
+		dirt_material.shader = dirt_shader
+		road.material_override = dirt_material
+		add_child(road)
+	
 	var road_body := StaticBody3D.new()
 	road_body.name = "RoadCollision"
 	var road_shape := BoxShape3D.new()
