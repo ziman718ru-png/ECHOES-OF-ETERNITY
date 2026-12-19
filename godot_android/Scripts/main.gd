@@ -29,6 +29,8 @@ var _world_ready := false
 var _motion_smoothing_enabled := false
 var _motion_smoothing_toggle: CheckButton
 const USER_SETTINGS_PATH := "user://settings.cfg"
+const LOD_NEAR_DISTANCE := 20.0
+const LOD_FAR_DISTANCE := 42.0
 
 func _ready() -> void:
 	_load_user_settings()
@@ -59,6 +61,7 @@ func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	viewport.scaling_3d_scale = 0.85
+	viewport.mesh_lod_threshold = 1.5
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
 	# The current prototype has no physics bodies; 30 Hz avoids unused CPU work.
@@ -338,7 +341,7 @@ func _build_world() -> void:
 	player.reset_physics_interpolation()
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 1.65, 0)
-	camera.far = 78.0
+	camera.far = 58.0
 	camera.current = true
 	player.add_child(camera)
 
@@ -543,7 +546,7 @@ func _add_polyhaven_models() -> bool:
 			instance.position = Vector3(x, 0.0, z)
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			instance.scale = Vector3.ONE * rng.randf_range(0.85, 1.2)
-			_add_world_instance(instance, 34.0)
+			_add_world_instance(instance, LOD_FAR_DISTANCE, "tree")
 			# Spread scene instantiation across frames to avoid a single large hitch.
 			await get_tree().process_frame
 	if not rock_scenes.is_empty():
@@ -556,15 +559,57 @@ func _add_polyhaven_models() -> bool:
 			await get_tree().process_frame
 	return not tree_scenes.is_empty()
 
-func _add_world_instance(instance: Node3D, visible_distance: float) -> void:
-	if instance is GeometryInstance3D:
-		var root_geometry := instance as GeometryInstance3D
-		root_geometry.visibility_range_begin = 2.0
-		root_geometry.visibility_range_end = visible_distance
-		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-	for node in instance.find_children("*", "GeometryInstance3D", true, false):
-		var geometry := node as GeometryInstance3D
-		geometry.visibility_range_begin = 2.0
-		geometry.visibility_range_end = visible_distance
-		geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: String) -> void:
+	# High-detail imported model is only drawn in the near field.
+	_set_geometry_visibility(instance, 2.0, LOD_NEAR_DISTANCE)
 	add_child(instance)
+	# A cheap primitive silhouette replaces the imported mesh at medium range.
+	var lod := _make_mobile_lod_proxy(lod_type)
+	lod.transform = instance.transform
+	_set_geometry_visibility(lod, LOD_NEAR_DISTANCE, visible_distance)
+	add_child(lod)
+
+func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: float) -> void:
+	if root is GeometryInstance3D:
+		var root_geometry := root as GeometryInstance3D
+		root_geometry.visibility_range_begin = near_distance
+		root_geometry.visibility_range_end = far_distance
+		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	for node in root.find_children("*", "GeometryInstance3D", true, false):
+		var geometry := node as GeometryInstance3D
+		geometry.visibility_range_begin = near_distance
+		geometry.visibility_range_end = far_distance
+		geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+func _make_mobile_lod_proxy(lod_type: String) -> Node3D:
+	var proxy := Node3D.new()
+	proxy.name = "MobileLOD_" + lod_type
+	if lod_type == "tree":
+		var trunk := MeshInstance3D.new()
+		var trunk_mesh := CylinderMesh.new()
+		trunk_mesh.top_radius = 0.16
+		trunk_mesh.bottom_radius = 0.25
+		trunk_mesh.height = 2.1
+		trunk.mesh = trunk_mesh
+		trunk.position.y = 1.05
+		trunk.material_override = _material(Color(0.25, 0.15, 0.1))
+		proxy.add_child(trunk)
+		var crown := MeshInstance3D.new()
+		var crown_mesh := SphereMesh.new()
+		crown_mesh.radius = 1.05
+		crown_mesh.height = 1.9
+		crown.mesh = crown_mesh
+		crown.position.y = 2.45
+		crown.material_override = _material(Color(0.12, 0.32, 0.2))
+		proxy.add_child(crown)
+	else:
+		var rock := MeshInstance3D.new()
+		var rock_mesh := SphereMesh.new()
+		rock_mesh.radius = 0.8
+		rock_mesh.height = 1.1
+		rock.mesh = rock_mesh
+		rock.position.y = 0.45
+		rock.scale = Vector3(1.25, 0.7, 1.0)
+		rock.material_override = _material(Color(0.30, 0.32, 0.34))
+		proxy.add_child(rock)
+	return proxy
