@@ -216,6 +216,21 @@ func _on_motion_smoothing_toggled(enabled: bool) -> void:
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
+	if OS.has_feature("pc"):
+		_quality_profile_name = "desktop"
+		_render_scale = 1.0
+		_min_render_scale = 1.0
+		_max_render_scale = 1.0
+		_target_low_fps = 55.0
+		_target_high_fps = 60.0
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		viewport.scaling_3d_scale = 1.0
+		viewport.mesh_lod_threshold = 1.0
+		Engine.max_fps = 60
+		Engine.physics_ticks_per_second = 60
+		RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
+		print("Windows PC graphics profile: desktop / full render scale / 60 FPS")
+		return
 	var screen_size := DisplayServer.screen_get_size()
 	var pixel_count := int(screen_size.x) * int(screen_size.y)
 	var cpu_cores := OS.get_processor_count()
@@ -1065,8 +1080,11 @@ func _start_world() -> void:
 	_build_hud()
 	started = true
 	_world_ready = true
+	if OS.has_feature("pc"):
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_world() -> void:
+	_sway_nodes.clear()
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -1086,7 +1104,7 @@ func _build_world() -> void:
 	env.ssil_enabled = false
 	env.glow_enabled = false
 	env.volumetric_fog_enabled = false
-	env.fog_enabled = true
+	env.fog_enabled = not OS.has_feature("pc")
 	env.fog_light_color = Color(0.48, 0.57, 0.66)
 	env.fog_density = 0.006
 	environment.environment = env
@@ -1095,8 +1113,8 @@ func _build_world() -> void:
 	_sun_light = DirectionalLight3D.new()
 	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
 	_sun_light.light_energy = 1.15
-	_sun_light.shadow_enabled = _quality_profile_name != "performance"
-	_sun_light.directional_shadow_max_distance = 18.0 if _quality_profile_name == "balanced" else 24.0
+	_sun_light.shadow_enabled = true if OS.has_feature("pc") else _quality_profile_name != "performance"
+	_sun_light.directional_shadow_max_distance = 32.0 if OS.has_feature("pc") else (18.0 if _quality_profile_name == "balanced" else 24.0)
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
@@ -2170,7 +2188,7 @@ void fragment() { ALBEDO = vec3(0.23, 0.38, 0.19); ROUGHNESS = 1.0; }
 	_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 612903
-	var count := 620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750)
+	var count := 740 if OS.has_feature("pc") else (620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750))
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = blade
@@ -2244,7 +2262,7 @@ func _add_polyhaven_models() -> bool:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
-	var tree_count := 18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42)
+	var tree_count := 30 if OS.has_feature("pc") else (18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42))
 	for i in range(tree_count):
 		var x := rng.randf_range(-30.0, 30.0)
 		var z := rng.randf_range(-29.0, 23.0)
@@ -2261,7 +2279,7 @@ func _add_polyhaven_models() -> bool:
 		await get_tree().process_frame
 
 	if not foliage_scenes.is_empty():
-		var foliage_count := 80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190)
+		var foliage_count := 115 if OS.has_feature("pc") else (80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190))
 		for i in range(foliage_count):
 			var x := rng.randf_range(-31.0, 31.0)
 			var z := rng.randf_range(-29.0, 23.0)
@@ -2278,7 +2296,7 @@ func _add_polyhaven_models() -> bool:
 			await get_tree().process_frame
 
 	if not rock_scenes.is_empty():
-		for i in range(5):
+		for i in range(7 if OS.has_feature("pc") else 5):
 			var rock := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
 			rock.position = Vector3(rng.randf_range(-28.0, 28.0), 0.0, rng.randf_range(-26.0, 23.0))
 			rock.rotation.y = rng.randf_range(0.0, TAU)
