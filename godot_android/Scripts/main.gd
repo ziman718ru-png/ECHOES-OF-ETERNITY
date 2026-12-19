@@ -64,6 +64,19 @@ func _ready() -> void:
 		print("WORLD_SMOKE_TEST_OK")
 		get_tree().quit()
 		return
+	if "--smoke-controls" in OS.get_cmdline_user_args():
+		await _build_world()
+		_build_hud()
+		started = true
+		await get_tree().process_frame
+		var valid_player := player is CharacterBody3D and is_instance_valid(camera) and is_instance_valid(joystick)
+		var has_player_hitbox := is_instance_valid(player.get_node_or_null("PlayerHitbox"))
+		if valid_player and has_player_hitbox and joystick.anchor_right == 0.5:
+			print("GAMEPLAY_CONTROLS_SMOKE_TEST_OK")
+		else:
+			push_error("GAMEPLAY_CONTROLS_SMOKE_TEST_FAILED")
+		get_tree().quit()
+		return
 	if "--smoke-menu" in OS.get_cmdline_user_args():
 		_build_menu()
 		await get_tree().process_frame
@@ -148,6 +161,12 @@ func _process(delta: float) -> void:
 			_castle_background_active = not _castle_background_active
 			if is_instance_valid(menu_diorama): menu_diorama.visible = not _castle_background_active
 			if is_instance_valid(castle_menu_diorama): castle_menu_diorama.visible = _castle_background_active
+			if _castle_background_active and is_instance_valid(castle_menu_diorama):
+				var castle_camera := castle_menu_diorama.find_child("Camera3D", true, false) as Camera3D
+				if castle_camera != null: castle_camera.make_current()
+			elif is_instance_valid(menu_diorama):
+				var island_camera := menu_diorama.find_child("Camera3D", true, false) as Camera3D
+				if island_camera != null: island_camera.make_current()
 		for i in range(_menu_float_nodes.size()):
 			var floating_node: Node3D = _menu_float_nodes[i]
 			if is_instance_valid(floating_node):
@@ -828,6 +847,8 @@ func _start_world() -> void:
 		menu_layer.queue_free()
 	if is_instance_valid(menu_diorama):
 		menu_diorama.queue_free()
+	if is_instance_valid(castle_menu_diorama):
+		castle_menu_diorama.queue_free()
 	_menu_float_nodes.clear()
 	_menu_float_origins.clear()
 	_menu_spin_speeds.clear()
@@ -1026,6 +1047,13 @@ func _add_crystal(pos: Vector3) -> void:
 	crystal.mesh = mesh
 	crystal.position = pos + Vector3(0, 0.9, 0)
 	crystal.material_override = _material(Color(0.35, 0.72, 1.0), true)
+	var crystal_body := StaticBody3D.new()
+	var crystal_shape := CollisionShape3D.new()
+	var crystal_hitbox := BoxShape3D.new()
+	crystal_hitbox.size = Vector3(0.95,1.9,0.95)
+	crystal_shape.shape = crystal_hitbox
+	crystal_body.add_child(crystal_shape)
+	crystal.add_child(crystal_body)
 	add_child(crystal)
 
 func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
@@ -1148,7 +1176,7 @@ void fragment() {
 		uvs.append(Vector2(1,float(i)*0.18))
 		if i < 48:
 			var k := i*2
-			indices.append_array(PackedInt32Array([k,k+2,k+1,k+1,k+2,k+3]))
+			indices.append_array(PackedInt32Array([k,k+1,k+2,k+1,k+3,k+2]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
