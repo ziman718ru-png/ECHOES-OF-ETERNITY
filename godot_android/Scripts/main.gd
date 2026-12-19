@@ -2,8 +2,10 @@ extends Node3D
 
 # Final release rebuild: keeps the Android content pack synchronized with the latest menu and environment.
 
-const CONTENT_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck"
+const CONTENT_MANIFEST_URL := "https://raw.githubusercontent.com/ziman718ru-png/ECHOES-OF-ETERNITY/main/godot_android/content_manifest.json"
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
+const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
+const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
 
 var player: Node3D
 var camera: Camera3D
@@ -22,6 +24,8 @@ var joystick: Control
 var loading_label: Label
 var loading_bar: ProgressBar
 var download_request: HTTPRequest
+var _pending_content_version := ""
+var _pending_content_url := ""
 var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
@@ -773,73 +777,117 @@ func _exit_game() -> void:
 func _begin_resource_download() -> void:
 	if loading_active:
 		return
-	var existing := FileAccess.open(CONTENT_PATH, FileAccess.READ)
-	if existing != null:
-		existing.close()
-		if ProjectSettings.load_resource_pack(CONTENT_PATH, true):
-			_start_world()
-			return
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_PATH))
-
 	loading_active = true
 	_set_menu_loading(true)
-	loading_label.text = "Подготовка загрузки…"
-	loading_bar.value = 0
+	loading_label.text = "Проверка обновлений…"
+	loading_bar.value = 0.0
 	var folder := ProjectSettings.globalize_path("user://downloads")
 	var make_dir_error := DirAccess.make_dir_recursive_absolute(folder)
 	if make_dir_error != OK and make_dir_error != ERR_ALREADY_EXISTS:
 		_download_failed("Не удалось подготовить память телефона.")
 		return
-
+	if is_instance_valid(download_request):
+		download_request.queue_free()
 	download_request = HTTPRequest.new()
-	download_request.timeout = 300.0
-	download_request.download_file = ProjectSettings.globalize_path(CONTENT_PATH)
-	download_request.body_size_limit = 300 * 1024 * 1024
+	download_request.timeout = 45.0
+	add_child(download_request)
+	download_request.request_completed.connect(_on_manifest_downloaded)
+	var err := download_request.request(CONTENT_MANIFEST_URL)
+	if err != OK:
+		_download_failed("Не удалось проверить обновления. Проверь интернет.")
+
+func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_try_cached_content_or_fail("Не удалось проверить обновления (HTTP %d)." % response_code)
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not parsed is Dictionary:
+		_try_cached_content_or_fail("Сервер обновлений вернул неверный манифест.")
+		return
+	var remote_version := str(parsed.get("version", "")).strip_edges()
+	var remote_url := str(parsed.get("url", "")).strip_edges()
+	if remote_version.is_empty() or not remote_url.begins_with("https://"):
+		_try_cached_content_or_fail("Манифест обновлений неполный.")
+		return
+	_pending_content_version = remote_version
+	_pending_content_url = remote_url
+	var saved_version := ""
+	if FileAccess.file_exists(CONTENT_VERSION_PATH):
+		var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.READ)
+		if version_file != null:
+			saved_version = version_file.get_as_text().strip_edges()
+			version_file.close()
+	if saved_version == remote_version and FileAccess.file_exists(CONTENT_PATH):
+		if ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+			loading_bar.value = 100.0
+			loading_label.text = "Ресурсы уже обновлены"
+			_start_world()
+			return
+		push_warning("Cached resource pack is invalid; downloading a clean copy.")
+	_start_content_download()
+
+func _start_content_download() -> void:
+	if is_instance_valid(download_request):
+		download_request.queue_free()
+	var temp_absolute := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
+	if FileAccess.file_exists(CONTENT_TEMP_PATH):
+		DirAccess.remove_absolute(temp_absolute)
+	download_request = HTTPRequest.new()
+	download_request.timeout = 180.0
+	download_request.download_file = temp_absolute
 	add_child(download_request)
 	download_request.request_completed.connect(_on_content_downloaded)
-	var err := download_request.request(CONTENT_URL)
+	loading_label.text = "Загрузка ресурсов и обновлений…"
+	loading_bar.value = 0.0
+	var err := download_request.request(_pending_content_url)
 	if err != OK:
-		_download_failed("Не удалось начать загрузку. Проверь интернет и нажми «Повторить».")
+		_download_failed("Не удалось начать загрузку. Проверь интернет.")
 
 func _on_content_downloaded(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
-	loading_active = false
-	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		_download_failed("Загрузка не удалась (HTTP %d). Проверь интернет и попробуй ещё раз." % response_code)
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200 or not FileAccess.file_exists(CONTENT_TEMP_PATH):
+		_try_cached_content_or_fail("Загрузка обновления не удалась (HTTP %d)." % response_code)
 		return
-	loading_bar.value = 100
+	loading_bar.value = 100.0
 	loading_label.text = "Проверка игровых ресурсов…"
-	if not ProjectSettings.load_resource_pack(CONTENT_PATH, true):
-		_download_failed("Пакет ресурсов повреждён. Нажми «Повторить» для новой загрузки.")
+	if not ProjectSettings.load_resource_pack(CONTENT_TEMP_PATH, true):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
+		_try_cached_content_or_fail("Пакет обновления повреждён. Старая версия сохранена.")
 		return
+	var destination := ProjectSettings.globalize_path(CONTENT_PATH)
+	var temporary := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
+	if FileAccess.file_exists(CONTENT_PATH):
+		DirAccess.remove_absolute(destination)
+	var rename_error := DirAccess.rename_absolute(temporary, destination)
+	if rename_error != OK:
+		_download_failed("Не удалось сохранить обновление на устройстве.")
+		return
+	var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.WRITE)
+	if version_file != null:
+		version_file.store_string(_pending_content_version)
+		version_file.close()
 	if is_instance_valid(download_request):
 		download_request.queue_free()
 	_start_world()
+
+func _try_cached_content_or_fail(message: String) -> void:
+	if is_instance_valid(download_request):
+		download_request.queue_free()
+	if FileAccess.file_exists(CONTENT_PATH) and ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+		loading_label.text = "Нет соединения — запускается сохранённая версия"
+		_start_world()
+		return
+	_download_failed(message)
 
 func _download_failed(message: String) -> void:
 	loading_active = false
 	if is_instance_valid(download_request):
 		download_request.queue_free()
-	var file_path := ProjectSettings.globalize_path(CONTENT_PATH)
-	if FileAccess.file_exists(CONTENT_PATH):
-		DirAccess.remove_absolute(file_path)
 	loading_label.text = message
 	_set_menu_loading(false)
 	loading_bar.visible = false
 	var retry := _make_button("ПОВТОРИТЬ")
 	retry.pressed.connect(_begin_resource_download)
 	menu_column.add_child(retry)
-	loading_active = false
-
-func _set_menu_loading(is_loading: bool) -> void:
-	loading_label.visible = true
-	loading_bar.visible = is_loading
-	for child in menu_column.get_children():
-		if child == loading_label or child == loading_bar:
-			child.visible = true
-		else:
-			child.visible = not is_loading
-			if child is Button:
-				child.disabled = is_loading
 
 func _start_world() -> void:
 	loading_active = false
@@ -1072,6 +1120,7 @@ func _build_hud() -> void:
 	add_child(hud_layer)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
 	info_label = Label.new()
 	info_label.text = ""
