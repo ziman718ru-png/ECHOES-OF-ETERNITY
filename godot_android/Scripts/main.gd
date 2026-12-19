@@ -136,11 +136,19 @@ func _ready() -> void:
 			push_error("PC_FEATURE_NOT_ENABLED")
 			get_tree().quit(1)
 			return
+		quest_completed = false
+		quest_started = false
+		quest_reward_given = false
+		quest_kills = 0
+		player_gold = 0
+		player_adventure_xp = 0
+		player_inventory.clear()
 		await _build_world()
 		_build_hud()
 		started = true
-		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material)
+		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material) and is_instance_valid(_hand_model_instance)
 		var touch_ui_hidden := not joystick.visible and not attack_button.visible and not dodge_button.visible
+		var notebook_visible := is_instance_valid(quest_journal_button) and quest_journal_button.visible
 		var ctrl_event := InputEventKey.new()
 		ctrl_event.keycode = KEY_CTRL
 		ctrl_event.pressed = true
@@ -149,22 +157,26 @@ func _ready() -> void:
 		ctrl_event.pressed = false
 		_unhandled_input(ctrl_event)
 		var ctrl_recaptures := DisplayServer.get_name() == "headless" or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-		_show_task_tutorial()
-		await get_tree().process_frame
-		var tutorial_open := _task_dialog_open and is_instance_valid(_task_tutorial_button)
-		if is_instance_valid(_task_tutorial_button):
-			_task_tutorial_button.emit_signal("pressed")
-		await get_tree().process_frame
-		var quest_open := _task_dialog_open and is_instance_valid(_quest_overlay) and is_instance_valid(_quest_close_button)
-		if is_instance_valid(_quest_close_button):
-			_quest_close_button.emit_signal("pressed")
-		await get_tree().process_frame
-		var quest_closed := not _task_dialog_open and not is_instance_valid(_quest_overlay)
-		if assets_ok and touch_ui_hidden and ctrl_releases and ctrl_recaptures and tutorial_open and quest_open and quest_closed:
+		_open_quest_journal()
+		var journal_opens := is_instance_valid(quest_journal_panel) and quest_journal_panel.visible
+		_accept_first_quest()
+		var quest_accepted := quest_started and not quest_journal_panel.visible
+		for enemy_index in range(3):
+			_apply_enemy_damage(enemy_index, ENEMY_MAX_HP)
+		var rewards_auto_granted := quest_completed and quest_reward_given and player_gold == 100 and player_adventure_xp == 150 and int(player_inventory.get("wanderer_seal", 0)) == 1
+		var gold_before_duplicate := player_gold
+		_grant_quest_rewards()
+		var rewards_only_once := player_gold == gold_before_duplicate
+		_open_quest_journal()
+		var completed_state_visible := quest_journal_panel.visible and quest_detail_status.text.contains("ЗАВЕРШЕНО")
+		_close_quest_journal()
+		if assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible:
+			print("QUEST_REWARD_AUTO_GRANT_OK gold=", player_gold, " xp=", player_adventure_xp, " seal=", player_inventory.get("wanderer_seal", 0))
 			print("WINDOWS_PC_FEATURES_SMOKE_TEST_OK sway_nodes=", _sway_nodes.size())
 		else:
-			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s ctrl=%s/%s tutorial=%s quest=%s/%s" % [assets_ok, touch_ui_hidden, ctrl_releases, ctrl_recaptures, tutorial_open, quest_open, quest_closed])
-		get_tree().quit(0 if assets_ok and touch_ui_hidden and ctrl_releases and ctrl_recaptures and tutorial_open and quest_open and quest_closed else 1)
+			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s notebook=%s ctrl=%s/%s journal=%s accepted=%s rewards=%s once=%s completed_ui=%s" % [assets_ok, touch_ui_hidden, notebook_visible, ctrl_releases, ctrl_recaptures, journal_opens, quest_accepted, rewards_auto_granted, rewards_only_once, completed_state_visible])
+		var all_ok := assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible
+		get_tree().quit(0 if all_ok else 1)
 		return
 	# CI smoke tests exercise both the imported 3D world and the interactive menu.
 	if "--smoke-world" in OS.get_cmdline_user_args():
@@ -476,6 +488,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.keycode == KEY_CTRL:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if event.pressed else Input.MOUSE_MODE_CAPTURED
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
+		if quest_journal_open:
+			_close_quest_journal()
+		else:
+			_open_quest_journal()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and quest_journal_open:
+		_close_quest_journal()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
