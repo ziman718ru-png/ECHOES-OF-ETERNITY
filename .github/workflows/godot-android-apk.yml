@@ -145,6 +145,10 @@ jobs:
               "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-world 2>&1 | tee build/world-smoke-test.log
               grep -F "WORLD_SMOKE_TEST_OK" build/world-smoke-test.log
 
+              echo "Testing player hitbox, camera and dynamic left-side joystick..."
+              "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-controls 2>&1 | tee build/gameplay-controls-smoke-test.log
+              grep -F "GAMEPLAY_CONTROLS_SMOKE_TEST_OK" build/gameplay-controls-smoke-test.log
+
               echo "Building and checking the animated main menu..."
               "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
               grep -F "MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
