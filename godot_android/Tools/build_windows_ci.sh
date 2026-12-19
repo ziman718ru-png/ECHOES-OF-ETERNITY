@@ -31,11 +31,11 @@ docker run --rm \
     grep -F "WORLD_SMOKE_TEST_OK" build/windows/world.log
 
     echo "Checking PC controls, real imported models and task interface lifecycle..."
-    "$GODOT" --headless --path . --features pc --quit-after 1200 -- --smoke-pc 2>&1 | tee build/windows/pc-features.log
+    "$GODOT" --headless --path . --quit-after 1200 -- --force-pc --smoke-pc 2>&1 | tee build/windows/pc-features.log
     grep -F "WINDOWS_PC_FEATURES_SMOKE_TEST_OK" build/windows/pc-features.log
 
     echo "Checking quest and combat..."
-    "$GODOT" --headless --path . --features pc --quit-after 900 -- --smoke-quest 2>&1 | tee build/windows/quest.log
+    "$GODOT" --headless --path . --quit-after 900 -- --force-pc --smoke-quest 2>&1 | tee build/windows/quest.log
     grep -F "FIRST_QUEST_SMOKE_TEST_OK" build/windows/quest.log
 
     echo "Exporting complete Windows executable..."
