@@ -102,13 +102,16 @@ const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
 
+func _is_pc_build() -> bool:
+	return OS.has_feature("pc") or "--force-pc" in OS.get_cmdline_user_args()
+
 func _ready() -> void:
 	_load_user_settings()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
 	# PC smoke test checks imported environment assets, touch UI removal, Ctrl mouse capture and task overlay lifecycle.
 	if "--smoke-pc" in OS.get_cmdline_user_args():
-		if not OS.has_feature("pc"):
+		if not _is_pc_build():
 			push_error("PC_FEATURE_NOT_ENABLED")
 			get_tree().quit(1)
 			return
@@ -257,7 +260,7 @@ func _on_motion_smoothing_toggled(enabled: bool) -> void:
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
-	if OS.has_feature("pc"):
+	if _is_pc_build():
 		_quality_profile_name = "desktop"
 		_render_scale = 1.0
 		_min_render_scale = 1.0
@@ -370,7 +373,7 @@ func _physics_process(delta: float) -> void:
 	player.rotation.y = yaw
 	camera.rotation.x = camera_pitch
 	var stick := Vector2.ZERO
-	if OS.has_feature("pc"):
+	if _is_pc_build():
 		stick.y = float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))
 		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
 		if stick.length() > 1.0:
@@ -389,8 +392,8 @@ func _physics_process(delta: float) -> void:
 		body.velocity.z = dodge_direction.z * 10.5
 		dodge_time = maxf(0.0, dodge_time - delta)
 	else:
-		body.velocity.x = direction.x * (5.0 if OS.has_feature("pc") else 4.5) * minf(stick.length(), 1.0)
-		body.velocity.z = direction.z * (5.0 if OS.has_feature("pc") else 4.5) * minf(stick.length(), 1.0)
+		body.velocity.x = direction.x * (5.0 if _is_pc_build() else 4.5) * minf(stick.length(), 1.0)
+		body.velocity.z = direction.z * (5.0 if _is_pc_build() else 4.5) * minf(stick.length(), 1.0)
 	if not body.is_on_floor():
 		body.velocity.y -= 18.0 * delta
 	else:
@@ -431,7 +434,7 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples = 0
 		_good_samples = 0
 func _unhandled_input(event: InputEvent) -> void:
-	if not OS.has_feature("pc"):
+	if not _is_pc_build():
 		if not started:
 			return
 		var screen_width := get_viewport().get_visible_rect().size.x
@@ -1144,7 +1147,7 @@ func _start_world() -> void:
 	_build_hud()
 	started = true
 	_world_ready = true
-	if OS.has_feature("pc"):
+	if _is_pc_build():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_world() -> void:
@@ -1168,7 +1171,7 @@ func _build_world() -> void:
 	env.ssil_enabled = false
 	env.glow_enabled = false
 	env.volumetric_fog_enabled = false
-	env.fog_enabled = not OS.has_feature("pc")
+	env.fog_enabled = not _is_pc_build()
 	env.fog_light_color = Color(0.48, 0.57, 0.66)
 	env.fog_density = 0.006
 	environment.environment = env
@@ -1177,8 +1180,8 @@ func _build_world() -> void:
 	_sun_light = DirectionalLight3D.new()
 	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
 	_sun_light.light_energy = 1.15
-	_sun_light.shadow_enabled = true if OS.has_feature("pc") else _quality_profile_name != "performance"
-	_sun_light.directional_shadow_max_distance = 32.0 if OS.has_feature("pc") else (18.0 if _quality_profile_name == "balanced" else 24.0)
+	_sun_light.shadow_enabled = true if _is_pc_build() else _quality_profile_name != "performance"
+	_sun_light.directional_shadow_max_distance = 32.0 if _is_pc_build() else (18.0 if _quality_profile_name == "balanced" else 24.0)
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
@@ -1907,7 +1910,7 @@ func _begin_dodge() -> void:
 	if not started or dodge_cooldown > 0.0 or not is_instance_valid(player):
 		return
 	var stick := Vector2.ZERO
-	if OS.has_feature("pc"):
+	if _is_pc_build():
 		stick.y = float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
 		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
 		if stick.length() > 1.0:
@@ -2100,7 +2103,7 @@ func _build_hud() -> void:
 	pause_button.pressed.connect(_open_pause_menu)
 	_style_action_button(pause_button, false)
 	root.add_child(pause_button)
-	if OS.has_feature("pc"):
+	if _is_pc_build():
 		joystick.hide()
 		attack_button.hide()
 		dodge_button.hide()
@@ -2291,7 +2294,7 @@ void fragment() { ALBEDO = vec3(0.23, 0.38, 0.19); ROUGHNESS = 1.0; }
 	_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 612903
-	var count := 740 if OS.has_feature("pc") else (620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750))
+	var count := 740 if _is_pc_build() else (620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750))
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = blade
@@ -2365,7 +2368,7 @@ func _add_polyhaven_models() -> bool:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
-	var tree_count := 30 if OS.has_feature("pc") else (18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42))
+	var tree_count := 30 if _is_pc_build() else (18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42))
 	for i in range(tree_count):
 		var x := rng.randf_range(-30.0, 30.0)
 		var z := rng.randf_range(-29.0, 23.0)
@@ -2382,7 +2385,7 @@ func _add_polyhaven_models() -> bool:
 		await get_tree().process_frame
 
 	if not foliage_scenes.is_empty():
-		var foliage_count := 115 if OS.has_feature("pc") else (80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190))
+		var foliage_count := 115 if _is_pc_build() else (80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190))
 		for i in range(foliage_count):
 			var x := rng.randf_range(-31.0, 31.0)
 			var z := rng.randf_range(-29.0, 23.0)
@@ -2399,7 +2402,7 @@ func _add_polyhaven_models() -> bool:
 			await get_tree().process_frame
 
 	if not rock_scenes.is_empty():
-		for i in range(7 if OS.has_feature("pc") else 5):
+		for i in range(7 if _is_pc_build() else 5):
 			var rock := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
 			rock.position = Vector3(rng.randf_range(-28.0, 28.0), 0.0, rng.randf_range(-26.0, 23.0))
 			rock.rotation.y = rng.randf_range(0.0, TAU)
