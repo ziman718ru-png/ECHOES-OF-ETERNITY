@@ -69,7 +69,9 @@ jobs:
           python Tools/download_polyhaven_assets.py
           test -s Assets/PolyHaven/asset_manifest.json
           test -s Assets/PolyHaven/CREDITS.txt
-          echo "Downloaded licensed Poly Haven assets:"
+          test -s Assets/World/MedievalDirtPathTile.glb
+          test -s Assets/World/LICENSE.txt
+          echo "Downloaded licensed Poly Haven assets and CC0 medieval path tile:"
           cat Assets/PolyHaven/asset_manifest.json
 
       - name: Cache verified CC0 stylized tree archive
