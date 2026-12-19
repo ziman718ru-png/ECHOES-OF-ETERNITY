@@ -12,35 +12,57 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: godot-windows-pc-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   export-windows:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.4.1
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Import Godot project
-        run: godot --headless --editor --path godot_android --quit
-
-      - name: Export Windows executable
+      - name: Build and verify Windows executable with Godot 4.4.1
+        shell: bash
         run: |
-          mkdir -p godot_android/build/windows
-          godot --headless --path godot_android --export-release "Windows Desktop" "godot_android/build/windows/ECHOES OF ETERNITY.exe"
+          set -euo pipefail
+          docker pull barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708
+          mkdir -p build-output
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace/godot_android \
+            barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708 \
+            bash -lc '
+              set -euo pipefail
+              GODOT="$(command -v godot)"
+              test "$("$GODOT" --version)" = "4.4.1.stable.official.49a5bc7b6"
+              mkdir -p build/windows
+              "$GODOT" --headless --editor --path . --quit 2>&1 | tee build/windows/import.log
+              if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load script" build/windows/import.log; then
+                echo "::error::GDScript parse or load failure."
+                exit 1
+              fi
 
-      - name: Verify export exists
-        run: test -s "godot_android/build/windows/ECHOES OF ETERNITY.exe"
+              "$GODOT" --headless --path . --quit-after 600 -- --smoke-world 2>&1 | tee build/windows/world.log
+              grep -F "WORLD_SMOKE_TEST_OK" build/windows/world.log
+              "$GODOT" --headless --path . --quit-after 600 -- --smoke-quest 2>&1 | tee build/windows/quest.log
+              grep -F "FIRST_QUEST_SMOKE_TEST_OK" build/windows/quest.log
 
-      - name: Package Windows build
-        run: |
+              "$GODOT" --headless --path . --export-release "Windows Desktop" "build/windows/ECHOES OF ETERNITY.exe" 2>&1 | tee build/windows/export.log
+              test -s "build/windows/ECHOES OF ETERNITY.exe"
+              ls -lh "build/windows/ECHOES OF ETERNITY.exe"
+              sha256sum "build/windows/ECHOES OF ETERNITY.exe"
+            '
           cd godot_android/build/windows
-          zip -9 "ECHOES-OF-ETERNITY-Windows.zip" "ECHOES OF ETERNITY.exe"
+          zip -9 "$GITHUB_WORKSPACE/build-output/ECHOES-OF-ETERNITY-Windows.zip" "ECHOES OF ETERNITY.exe"
+          test -s "$GITHUB_WORKSPACE/build-output/ECHOES-OF-ETERNITY-Windows.zip"
 
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
           name: ECHOES-OF-ETERNITY-Windows
-          path: godot_android/build/windows/ECHOES-OF-ETERNITY-Windows.zip
+          path: build-output/ECHOES-OF-ETERNITY-Windows.zip
           if-no-files-found: error
           retention-days: 30
