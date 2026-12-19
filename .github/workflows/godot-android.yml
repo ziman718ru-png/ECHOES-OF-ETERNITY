@@ -1,0 +1,101 @@
+name: Godot Android Build and Content Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "godot_android/**"
+      - ".github/workflows/godot-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Validate, export APK and publish content update
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Godot and export templates
+        uses: chickensoft-games/setup-godot@v1
+        with:
+          version: 4.4.1
+          use-dotnet: false
+          include-templates: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Import project and validate scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --headless --editor --path godot_android --import --quit
+          godot --headless --path godot_android --quit-after 120 -- --smoke-world
+          godot --headless --path godot_android --quit-after 120 -- --smoke-controls
+          godot --headless --path godot_android --quit-after 120 -- --smoke-menu
+
+      - name: Export Android APK and content pack
+        shell: bash
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --headless --path godot_android --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
+          godot --headless --path godot_android --export-pack "Android Content" build/ECHOES_CONTENT.pck
+          test -s build/ECHOES_OF_ETERNITY.apk
+          test -s build/ECHOES_CONTENT.pck
+          sha256sum build/ECHOES_OF_ETERNITY.apk build/ECHOES_CONTENT.pck
+
+      - name: Generate versioned content manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os
+          manifest = {
+              "version": os.environ["GITHUB_SHA"],
+              "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck"
+          }
+          with open("build/content_manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\\n")
+          PY
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ECHOES-OF-ETERNITY-Android-APK
+          path: build/ECHOES_OF_ETERNITY.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish content pack and update manifest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-content
+          name: ECHOES OF ETERNITY Android Content
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: |
+            build/ECHOES_CONTENT.pck
+            build/content_manifest.json
