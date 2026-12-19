@@ -3,6 +3,7 @@ config_version=5
 
 [application]
 config/name="ECHOES OF ETERNITY"
+config/icon="res://Assets/UI/echoes_icon.svg"
 run/main_scene="res://Scenes/Main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/description="Fantasy exploration prototype"
