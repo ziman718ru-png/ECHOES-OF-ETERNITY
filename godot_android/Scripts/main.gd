@@ -98,7 +98,6 @@ var _task_tutorial_button: Button
 var _quest_close_button: Button
 var _combat_ui_refresh_timer := 0.0
 var _grass_sway_material: ShaderMaterial
-var _hand_model_instance: Node3D
 var quest_journal_button: Button
 var quest_journal_panel: PanelContainer
 var quest_journal_open := false
@@ -146,7 +145,7 @@ func _ready() -> void:
 		await _build_world()
 		_build_hud()
 		started = true
-		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material) and is_instance_valid(_hand_model_instance)
+		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material)
 		var touch_ui_hidden := not joystick.visible and not attack_button.visible and not dodge_button.visible
 		var notebook_visible := is_instance_valid(quest_journal_button) and quest_journal_button.visible
 		var ctrl_event := InputEventKey.new()
@@ -1406,27 +1405,11 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 
 
 func _create_fist_visual() -> void:
+	# Simple stylized first-person fist. No external weapon model is used.
 	_fist_visual = Node3D.new()
-	_fist_visual.name = "FirstPersonHandViewModel"
+	_fist_visual.name = "FirstPersonFist"
 	_fist_visual.position = _fist_visual_home
 	camera.add_child(_fist_visual)
-
-	var hand_path := "res://Assets/Hands/PosableRightHand.glb"
-	if ResourceLoader.exists(hand_path):
-		var hand_scene := load(hand_path) as PackedScene
-		if hand_scene != null:
-			_hand_model_instance = hand_scene.instantiate() as Node3D
-			if _hand_model_instance != null:
-				_hand_model_instance.name = "DetailedAnatomicalRightHand"
-				_hand_model_instance.position = Vector3(0.0, -0.02, -0.05)
-				_hand_model_instance.rotation_degrees = Vector3(-90.0, 180.0, 0.0)
-				_hand_model_instance.scale = Vector3.ONE * 1.0
-				_fist_visual.add_child(_hand_model_instance)
-				var skeletons := _hand_model_instance.find_children("*", "Skeleton3D", true, false)
-				print("CC0_HAND_MODEL_READY skeletons=", skeletons.size(), " nodes=", _hand_model_instance.get_child_count())
-				return
-
-	# Compact fallback stays available if the optional CC0 model cannot be loaded.
 	var forearm := MeshInstance3D.new()
 	var forearm_mesh := CapsuleMesh.new()
 	forearm_mesh.radius = 0.135
@@ -1445,15 +1428,36 @@ func _create_fist_visual() -> void:
 	palm.scale = Vector3(1.0, 0.86, 0.82)
 	palm.material_override = _material(Color(0.72, 0.49, 0.38))
 	_fist_visual.add_child(palm)
-	for index in range(4):
+	for i in range(4):
 		var knuckle := MeshInstance3D.new()
 		var knuckle_mesh := SphereMesh.new()
 		knuckle_mesh.radius = 0.052
 		knuckle_mesh.height = 0.09
 		knuckle.mesh = knuckle_mesh
-		knuckle.position = Vector3(-0.115 + float(index) * 0.077, 0.22, -0.20)
+		knuckle.position = Vector3(-0.115 + float(i) * 0.077, 0.22, -0.20)
 		knuckle.material_override = _material(Color(0.81, 0.59, 0.46))
 		_fist_visual.add_child(knuckle)
+	# Four curled fingers give the fist a more anatomical silhouette.
+	for i in range(4):
+		var finger := MeshInstance3D.new()
+		var finger_mesh := CapsuleMesh.new()
+		finger_mesh.radius = 0.038
+		finger_mesh.height = 0.17
+		finger.mesh = finger_mesh
+		finger.position = Vector3(-0.115 + float(i) * 0.077, 0.155, -0.245)
+		finger.rotation_degrees.x = 68.0
+		finger.material_override = _material(Color(0.76, 0.53, 0.42))
+		_fist_visual.add_child(finger)
+	var wrist_band := MeshInstance3D.new()
+	var wrist_mesh := CylinderMesh.new()
+	wrist_mesh.top_radius = 0.137
+	wrist_mesh.bottom_radius = 0.137
+	wrist_mesh.height = 0.065
+	wrist_band.mesh = wrist_mesh
+	wrist_band.position = Vector3(0.0, -0.19, 0.20)
+	wrist_band.rotation_degrees.x = -18.0
+	wrist_band.material_override = _material(Color(0.18, 0.20, 0.24))
+	_fist_visual.add_child(wrist_band)
 	var thumb := MeshInstance3D.new()
 	var thumb_mesh := CapsuleMesh.new()
 	thumb_mesh.radius = 0.065
