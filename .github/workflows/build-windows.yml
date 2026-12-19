@@ -1,0 +1,46 @@
+name: Build Windows PC
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - pc-fixes-dec-2026
+    paths:
+      - "godot_android/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  export-windows:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Import Godot project
+        run: godot --headless --editor --path godot_android --quit
+
+      - name: Export Windows executable
+        run: |
+          mkdir -p godot_android/build/windows
+          godot --headless --path godot_android --export-release "Windows Desktop" "godot_android/build/windows/ECHOES OF ETERNITY.exe"
+
+      - name: Verify export exists
+        run: test -s "godot_android/build/windows/ECHOES OF ETERNITY.exe"
+
+      - name: Package Windows build
+        run: |
+          cd godot_android/build/windows
+          zip -9 "ECHOES-OF-ETERNITY-Windows.zip" "ECHOES OF ETERNITY.exe"
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ECHOES-OF-ETERNITY-Windows
+          path: godot_android/build/windows/ECHOES-OF-ETERNITY-Windows.zip
+          if-no-files-found: error
+          retention-days: 30
