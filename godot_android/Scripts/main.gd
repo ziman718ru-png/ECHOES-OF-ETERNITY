@@ -1206,6 +1206,48 @@ void fragment(){
 	road_collider.position = Vector3(0,-0.01,-5.0)
 	road_body.add_child(road_collider)
 	add_child(road_body)
+	_add_grass_detail()
+
+func _add_grass_detail() -> void:
+	var blade := ArrayMesh.new()
+	var vertices := PackedVector3Array([
+		Vector3(-0.055,0.0,0.0),Vector3(0.055,0.0,0.0),Vector3(0.0,0.38,0.0),
+		Vector3(0.0,0.0,-0.055),Vector3(0.0,0.0,0.055),Vector3(0.0,0.31,0.0),
+		Vector3(-0.04,0.0,-0.04),Vector3(0.04,0.0,0.04),Vector3(0.0,0.28,0.0)
+	])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	blade.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var grass_material := StandardMaterial3D.new()
+	grass_material.albedo_color = Color(0.23,0.38,0.19)
+	grass_material.roughness = 1.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 612903
+	var count := 620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750)
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = blade
+	batch.instance_count = count
+	var placed := 0
+	var attempts := 0
+	while placed < count and attempts < count * 3:
+		attempts += 1
+		var x := rng.randf_range(-32.0,32.0)
+		var z := rng.randf_range(-31.0,31.0)
+		if absf(x - sin((9.0-z)*0.22)*1.2) < 2.5 and z < 10.0 and z > -20.0:
+			continue
+		var scale_value := rng.randf_range(0.7,1.35)
+		var basis := Basis(Vector3.UP,rng.randf_range(0.0,TAU)).scaled(Vector3(scale_value,scale_value,scale_value))
+		batch.set_instance_transform(placed,Transform3D(basis,Vector3(x,0.0,z)))
+		placed += 1
+	batch.instance_count = placed
+	var grass_node := MultiMeshInstance3D.new()
+	grass_node.name = "DenseIndividualGrassTufts"
+	grass_node.multimesh = batch
+	grass_node.material_override = grass_material
+	grass_node.visibility_range_end = 34.0
+	add_child(grass_node)
 
 func _add_polyhaven_models() -> bool:
 	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
