@@ -371,7 +371,7 @@ func _physics_process(delta: float) -> void:
 	camera.rotation.x = camera_pitch
 	var stick := Vector2.ZERO
 	if OS.has_feature("pc"):
-		stick.y = float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+		stick.y = float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))
 		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
 		if stick.length() > 1.0:
 			stick = stick.normalized()
@@ -1917,7 +1917,7 @@ func _begin_dodge() -> void:
 	if stick.length() > 0.15:
 		var right := player.global_transform.basis.x
 		var forward := -player.global_transform.basis.z
-		dodge_direction = right * stick.x + forward * stick.y
+		dodge_direction = right * stick.x - forward * stick.y
 	else:
 		dodge_direction = -player.global_transform.basis.z
 	dodge_direction.y = 0.0
