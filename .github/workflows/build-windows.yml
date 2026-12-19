@@ -1,4 +1,5 @@
 name: Build Windows PC
+# Registered on main; branch filter intentionally exports only pc-fixes-dec-2026.
 
 on:
   workflow_dispatch:
