@@ -17,10 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/echoes-source
+          curl -fsSL "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/archive/refs/heads/main.zip" -o /tmp/echoes-source.zip
+          unzip -q /tmp/echoes-source.zip -d /tmp/echoes-source
+          source_root="$(find /tmp/echoes-source -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          cp -a "$source_root"/. .
 
       - name: Set up Godot and export templates
         uses: chickensoft-games/setup-godot@v1
@@ -87,14 +92,14 @@ jobs:
           retention-days: 30
 
       - name: Publish content pack and update manifest
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: android-content
-          name: ECHOES OF ETERNITY Android Content
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          files: |
-            build/ECHOES_CONTENT.pck
-            build/content_manifest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ziman718ru-png/ECHOES-OF-ETERNITY
+        run: |
+          set -euo pipefail
+          if gh release view android-content --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload android-content build/ECHOES_CONTENT.pck build/content_manifest.json --clobber --repo "$GH_REPO"
+          else
+            gh release create android-content build/ECHOES_CONTENT.pck build/content_manifest.json --title "ECHOES OF ETERNITY Android Content" --notes "Automatically published game resources." --prerelease --target main --repo "$GH_REPO"
+          fi
