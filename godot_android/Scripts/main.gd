@@ -1677,7 +1677,7 @@ func _make_quest_cube(index: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "AwakenedCube_%d" % index
 	var lateral := float(index - 1) * 1.55
-	root.global_position = player.global_position + Vector3(lateral, 1.55, -3.35)
+	root.position = player.global_position + Vector3(lateral, 1.55, -3.35)
 	var body := MeshInstance3D.new()
 	body.name = "CubeBody"
 	var cube := BoxMesh.new()
