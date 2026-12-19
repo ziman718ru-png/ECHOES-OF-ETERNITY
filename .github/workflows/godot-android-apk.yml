@@ -85,6 +85,7 @@ jobs:
           set -euo pipefail
           python Tools/download_stylized_trees.py
           test -s Assets/StylizedTrees/tree_manifest.json
+          python -c 'import json; m=json.load(open("Assets/StylizedTrees/tree_manifest.json", encoding="utf-8")); assert len(m.get("trees", [])) >= 2, "not enough tree variants"; assert len(m.get("foliage", [])) >= 1, "no grass/plant models"; print("Verified", len(m["trees"]), "tree variants and", len(m["foliage"]), "foliage variants")'
           cat Assets/StylizedTrees/tree_manifest.json
 
       - name: Import, run-check and export APK
@@ -143,6 +144,10 @@ jobs:
               echo "Building the full 3D world headlessly, including imported tree models..."
               "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-world 2>&1 | tee build/world-smoke-test.log
               grep -F "WORLD_SMOKE_TEST_OK" build/world-smoke-test.log
+
+              echo "Building and checking the animated main menu..."
+              "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
+              grep -F "MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
 
               echo "Exporting external game content pack..."
               mkdir -p build
