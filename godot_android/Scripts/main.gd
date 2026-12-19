@@ -92,6 +92,7 @@ var _sway_nodes: Array[Dictionary] = []
 var _sway_clock := 0.0
 var _task_tutorial_tween: Tween
 var _task_dialog_open := false
+var _grass_sway_material: ShaderMaterial
 const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
@@ -255,6 +256,8 @@ func _apply_mobile_optimizations() -> void:
 	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, model: %s, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, model, adapter])
 func _update_world_sway(delta: float) -> void:
 	_sway_clock += delta
+	if is_instance_valid(_grass_sway_material):
+		_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	for entry in _sway_nodes:
 		var node := entry.get("node") as Node3D
 		if not is_instance_valid(node):
@@ -870,11 +873,6 @@ func _open_menu_settings() -> void:
 	var grass := CheckButton.new()
 	grass.text = "Покачивание травы"
 	grass.button_pressed = _sway_grass_enabled
-	foliage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_child(foliage)
-	var grass := CheckButton.new()
-	grass.text = "Покачивание травы"
-	grass.button_pressed = _sway_grass_enabled
 	grass.toggled.connect(func(value: bool): _sway_grass_enabled = value; _save_user_settings())
 	content.add_child(grass)
 	var smooth := CheckButton.new()
@@ -1313,6 +1311,27 @@ func _create_fist_visual() -> void:
 		knuckle.position = Vector3(-0.115 + float(i) * 0.077, 0.22, -0.20)
 		knuckle.material_override = _material(Color(0.81, 0.59, 0.46))
 		_fist_visual.add_child(knuckle)
+	# Four curled fingers give the fist a more anatomical silhouette.
+	for i in range(4):
+		var finger := MeshInstance3D.new()
+		var finger_mesh := CapsuleMesh.new()
+		finger_mesh.radius = 0.038
+		finger_mesh.height = 0.17
+		finger.mesh = finger_mesh
+		finger.position = Vector3(-0.115 + float(i) * 0.077, 0.155, -0.245)
+		finger.rotation_degrees.x = 68.0
+		finger.material_override = _material(Color(0.76, 0.53, 0.42))
+		_fist_visual.add_child(finger)
+	var wrist_band := MeshInstance3D.new()
+	var wrist_mesh := CylinderMesh.new()
+	wrist_mesh.top_radius = 0.137
+	wrist_mesh.bottom_radius = 0.137
+	wrist_mesh.height = 0.065
+	wrist_band.mesh = wrist_mesh
+	wrist_band.position = Vector3(0.0, -0.19, 0.20)
+	wrist_band.rotation_degrees.x = -18.0
+	wrist_band.material_override = _material(Color(0.18, 0.20, 0.24))
+	_fist_visual.add_child(wrist_band)
 	var thumb := MeshInstance3D.new()
 	var thumb_mesh := CapsuleMesh.new()
 	thumb_mesh.radius = 0.065
@@ -2132,11 +2151,23 @@ func _add_grass_detail() -> void:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	blade.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	var grass_material := StandardMaterial3D.new()
-	grass_material.albedo_color = Color(0.23,0.38,0.19)
-	grass_material.roughness = 1.0
-	grass_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var grass_shader := Shader.new()
+	grass_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform bool sway_enabled = true;
+void vertex() {
+ if (sway_enabled) {
+  float phase = TIME * 1.45 + MODEL_MATRIX[3].x * 0.73 + MODEL_MATRIX[3].z * 0.61;
+  VERTEX.x += sin(phase) * 0.075 * VERTEX.y;
+  VERTEX.z += cos(phase * 0.83) * 0.045 * VERTEX.y;
+ }
+}
+void fragment() { ALBEDO = vec3(0.23, 0.38, 0.19); ROUGHNESS = 1.0; }
+"""
+	_grass_sway_material = ShaderMaterial.new()
+	_grass_sway_material.shader = grass_shader
+	_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 612903
 	var count := 620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750)
@@ -2160,7 +2191,7 @@ func _add_grass_detail() -> void:
 	var grass_node := MultiMeshInstance3D.new()
 	grass_node.name = "DenseIndividualGrassTufts"
 	grass_node.multimesh = batch
-	grass_node.material_override = grass_material
+	grass_node.material_override = _grass_sway_material
 	grass_node.visibility_range_end = 34.0
 	add_child(grass_node)
 
