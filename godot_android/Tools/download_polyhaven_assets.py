@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -47,6 +48,15 @@ def download_medieval_road():
     if len(data) < 5000 or data[:4] != b"glTF":
         dest.unlink(missing_ok=True)
         raise RuntimeError("The medieval dirt-path GLB failed its integrity check.")
+    # Godot 4.4 does not import KHR_mesh_quantization. Dequantize the model.
+    converted = dest.with_name("MedievalDirtPathTile_godot.glb")
+    subprocess.run(["npx", "--yes", "@gltf-transform/cli", "dequantize", str(dest), str(converted)], check=True, cwd=ROOT)
+    converted.replace(dest)
+    data = dest.read_bytes()
+    json_length = int.from_bytes(data[12:16], "little")
+    glb_json = data[20:20 + json_length].decode("utf-8")
+    if "KHR_mesh_quantization" in glb_json:
+        raise RuntimeError("The dirt-path model still requires KHR_mesh_quantization.")
     (dest.parent / "LICENSE.txt").write_text(
         "Medieval MMO Starter Realm - Dirt Path Tile\n"
         "Source: https://3dassets.dev/assets/medieval-mmo-starter-realm-dirt-path-tile-aec68d8f\n"
