@@ -159,6 +159,10 @@ jobs:
               "$GODOT_BIN" --headless --path . --quit-after 600 -- --smoke-quest 2>&1 | tee build/first-quest-smoke-test.log
               grep -F "FIRST_QUEST_SMOKE_TEST_OK" build/first-quest-smoke-test.log
 
+              echo "Testing combo timing, enemy health and first quest completion..."
+              "$GODOT_BIN" --headless --path . --quit-after 720 -- --smoke-combat 2>&1 | tee build/combat-combo-smoke-test.log
+              grep -F "COMBAT_COMBO_SMOKE_TEST_OK" build/combat-combo-smoke-test.log
+
               echo "Building and checking the animated main menu..."
               "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
               grep -F "MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
