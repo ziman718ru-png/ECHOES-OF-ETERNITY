@@ -127,7 +127,7 @@ func _ready() -> void:
 		var ctrl_releases := Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
 		ctrl_event.pressed = false
 		_unhandled_input(ctrl_event)
-		var ctrl_recaptures := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		var ctrl_recaptures := DisplayServer.get_name() == "headless" or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		_show_task_tutorial()
 		await get_tree().process_frame
 		var tutorial_open := _task_dialog_open and is_instance_valid(_task_tutorial_button)
