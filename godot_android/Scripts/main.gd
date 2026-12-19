@@ -188,6 +188,7 @@ func _process(delta: float) -> void:
 			loading_label.text = "Подключение к серверу ресурсов…"
 	if started:
 		_update_dynamic_quality(delta)
+		_update_quest_simulation(delta)
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _physics_process(delta: float) -> void:
@@ -1129,6 +1130,189 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 		mat.emission_energy_multiplier = 1.4
 	return mat
 
+
+func _update_quest_simulation(delta: float) -> void:
+	if not tutorial_seen:
+		tutorial_elapsed += delta
+		if tutorial_elapsed >= 5.0:
+			tutorial_seen = true
+			_show_task_tutorial()
+	for data in enemies:
+		var enemy: Node3D = data.get("node")
+		if not is_instance_valid(enemy) or int(data.get("hp", 0)) <= 0:
+			continue
+		var phase := float(data.get("phase", 0.0)) + delta
+		if bool(data.get("flying", true)):
+			enemy.position.y = 0.8 + 1.25 * (1.0 - cos(minf(phase / 0.8, 1.0) * PI)) + sin(phase * 2.0) * 0.08
+			enemy.rotation.y += delta * 0.45
+			if phase >= 10.0:
+				data["flying"] = false
+				phase = 0.0
+				enemy.position.y = 0.48
+				_set_cube_sleeping(enemy, true)
+		else:
+			enemy.position.y = 0.48
+			if phase >= 5.0:
+				data["flying"] = true
+				phase = 0.0
+				_set_cube_sleeping(enemy, false)
+				var lift := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+				lift.tween_property(enemy, "position:y", 2.15, 0.85)
+		data["phase"] = phase
+	if is_instance_valid(info_label):
+		info_label.text = "♥ %d   ⚔ %s · %d" % [player_hp, player_weapon, player_damage]
+		info_label.visible = true
+
+func _show_task_tutorial() -> void:
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.80)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_layer.add_child(shade)
+	var card := PanelContainer.new()
+	card.anchor_left = 0.5
+	card.anchor_right = 0.5
+	card.offset_left = -145
+	card.offset_right = 145
+	card.offset_top = 18
+	card.offset_bottom = 98
+	shade.add_child(card)
+	var button := Button.new()
+	button.text = "▤  ЗАДАНИЯ"
+	button.custom_minimum_size = Vector2(280, 68)
+	button.add_theme_font_size_override("font_size", 22)
+	card.add_child(button)
+	var pulse := create_tween().set_loops()
+	pulse.tween_property(card, "scale", Vector2(1.07, 1.07), 0.55)
+	pulse.tween_property(card, "scale", Vector2.ONE, 0.55)
+	button.pressed.connect(func():
+		shade.queue_free()
+		_open_first_quest_menu()
+	)
+
+func _open_first_quest_menu() -> void:
+	var shade := ColorRect.new()
+	shade.color = Color(0.01, 0.02, 0.04, 0.88)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud_layer.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.04
+	panel.anchor_right = 0.96
+	panel.anchor_top = 0.12
+	panel.anchor_bottom = 0.88
+	shade.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	panel.add_child(row)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(145, 0)
+	row.add_child(left)
+	var heading := Label.new()
+	heading.text = "ЗАДАНИЯ"
+	heading.add_theme_font_size_override("font_size", 20)
+	left.add_child(heading)
+	var mission := Button.new()
+	mission.text = "✦ Первое испытание"
+	mission.custom_minimum_size = Vector2(140, 66)
+	left.add_child(mission)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(right)
+	var title := Label.new()
+	title.text = "Пробуждение древних"
+	title.add_theme_font_size_override("font_size", 22)
+	right.add_child(title)
+	var description := Label.new()
+	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы получить настоящий меч.\n\nНаграда: Стальной меч — бесконечная прочность."
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(description)
+	var accept := Button.new()
+	accept.text = "ПРИНЯТЬ ЗАДАНИЕ"
+	accept.custom_minimum_size = Vector2(0, 54)
+	right.add_child(accept)
+	accept.pressed.connect(func():
+		shade.queue_free()
+		_start_first_quest()
+	)
+
+func _start_first_quest() -> void:
+	if quest_started:
+		return
+	quest_started = true
+	player_weapon = "Сломанный меч"
+	player_damage = 25
+	for i in range(3):
+		var enemy := _make_quest_cube(i)
+		enemies.append({"node": enemy, "hp": 120, "phase": float(i) * 0.7, "flying": true})
+	_show_message("Задание принято! Победи 3 кубов. Удар наносит 25 урона.")
+
+func _make_quest_cube(index: int) -> Node3D:
+	var root := Node3D.new()
+	root.name = "AwakenedCube_%d" % index
+	root.position = Vector3(float(index - 1) * 3.0, 0.8, -5.5 - float(index % 2) * 1.5)
+	var body := MeshInstance3D.new()
+	var cube := BoxMesh.new()
+	cube.size = Vector3(1.05, 1.05, 1.05)
+	body.mesh = cube
+	body.material_override = _material(Color(0.20, 0.68, 0.82), true)
+	root.add_child(body)
+	for side in [-1.0, 1.0]:
+		var eye := MeshInstance3D.new()
+		var orb := SphereMesh.new()
+		orb.radius = 0.10
+		orb.height = 0.20
+		eye.mesh = orb
+		eye.position = Vector3(side * 0.23, 0.12, -0.53)
+		eye.material_override = _material(Color(1.0, 0.22, 0.13), true)
+		root.add_child(eye)
+	var ring_node := MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.48
+	ring.outer_radius = 0.55
+	ring_node.mesh = ring
+	ring_node.rotation.x = PI / 2.0
+	ring_node.position.y = -0.65
+	ring_node.material_override = _material(Color(0.20, 0.85, 1.0), true)
+	root.add_child(ring_node)
+	add_child(root)
+	return root
+
+func _set_cube_sleeping(enemy: Node3D, sleeping: bool) -> void:
+	for child in enemy.get_children():
+		if child is MeshInstance3D and child.mesh is BoxMesh:
+			child.material_override = _material(Color(0.25, 0.27, 0.30) if sleeping else Color(0.20, 0.68, 0.82), not sleeping)
+
+func _player_attack() -> void:
+	if not quest_started or quest_completed:
+		return
+	for data in enemies:
+		var enemy: Node3D = data.get("node")
+		if int(data.get("hp", 0)) <= 0 or not is_instance_valid(enemy):
+			continue
+		if player.global_position.distance_to(enemy.global_position) <= 5.0:
+			data["hp"] = int(data["hp"]) - player_damage
+			var hit := create_tween()
+			hit.tween_property(enemy, "scale", Vector3(1.16, 0.84, 1.16), 0.08)
+			hit.tween_property(enemy, "scale", Vector3.ONE, 0.12)
+			if int(data["hp"]) <= 0:
+				enemy.queue_free()
+			var remaining := 0
+			for check in enemies:
+				if int(check.get("hp", 0)) > 0:
+					remaining += 1
+			if remaining == 0:
+				_complete_first_quest()
+			return
+	_show_message("Подойди ближе к кубу, чтобы ударить.")
+
+func _complete_first_quest() -> void:
+	if quest_completed:
+		return
+	quest_completed = true
+	player_weapon = "Стальной меч"
+	player_damage = 40
+	_show_message("Испытание пройдено! Получен Стальной меч. Прочность: бесконечная.")
+
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
 	hud_layer.layer = 5
@@ -1156,6 +1340,18 @@ func _build_hud() -> void:
 	joystick.offset_bottom = 0
 	joystick.z_index = 10
 	root.add_child(joystick)
+	attack_button = _make_button("УДАР")
+	attack_button.custom_minimum_size = Vector2(112, 62)
+	attack_button.anchor_left = 1.0
+	attack_button.anchor_right = 1.0
+	attack_button.anchor_top = 1.0
+	attack_button.anchor_bottom = 1.0
+	attack_button.offset_left = -145
+	attack_button.offset_right = -22
+	attack_button.offset_top = -100
+	attack_button.offset_bottom = -28
+	attack_button.pressed.connect(_player_attack)
+	root.add_child(attack_button)
 	var pause_button := _make_button("Ⅱ")
 	pause_button.custom_minimum_size = Vector2(54, 54)
 	pause_button.anchor_left = 1.0
