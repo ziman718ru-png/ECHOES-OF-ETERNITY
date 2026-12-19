@@ -227,7 +227,7 @@ void fragment() {
 	float side_glow = exp(-distance(uv, vec2(0.83, 0.63)) * 6.0) * 0.09;
 	gradient += vec3(1.0, 0.39, 0.25) * warm_glow;
 	gradient += vec3(0.46, 0.30, 0.66) * side_glow;
-	float vignette = smoothstep(0.98, 0.25, distance(uv, vec2(0.5, 0.48)));
+	float vignette = 1.0 - smoothstep(0.25, 0.98, distance(uv, vec2(0.5, 0.48)));
 	COLOR = vec4(gradient, 0.53 * vignette);
 }
 """
@@ -378,9 +378,9 @@ func _build_menu_diorama() -> void:
 	var camera_3d := Camera3D.new()
 	camera_3d.position = Vector3(0.0, 5.0, 20.0)
 	camera_3d.fov = 49.0
+	menu_diorama.add_child(camera_3d)
 	camera_3d.look_at(Vector3(0.0, -0.65, 0.0), Vector3.UP)
 	camera_3d.current = true
-	menu_diorama.add_child(camera_3d)
 
 	var underside := CylinderMesh.new()
 	underside.top_radius = 1.8
@@ -671,6 +671,7 @@ func _download_failed(message: String) -> void:
 	if FileAccess.file_exists(CONTENT_PATH):
 		DirAccess.remove_absolute(file_path)
 	loading_label.text = message
+	_set_menu_loading(false)
 	loading_bar.visible = false
 	var retry := _make_button("ПОВТОРИТЬ")
 	retry.pressed.connect(_begin_resource_download)
