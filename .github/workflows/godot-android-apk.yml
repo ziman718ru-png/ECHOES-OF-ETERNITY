@@ -163,6 +163,10 @@ jobs:
               "$GODOT_BIN" --headless --path . --quit-after 720 -- --smoke-combat 2>&1 | tee build/combat-combo-smoke-test.log
               grep -F "COMBAT_COMBO_SMOKE_TEST_OK" build/combat-combo-smoke-test.log
 
+              echo "Testing all three unique enemy death animations and effect cleanup..."
+              "$GODOT_BIN" --headless --path . --quit-after 600 -- --smoke-death 2>&1 | tee build/unique-death-smoke-test.log
+              grep -F "UNIQUE_DEATH_SMOKE_TEST_OK" build/unique-death-smoke-test.log
+
               echo "Building and checking the animated main menu..."
               "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
               grep -F "MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
