@@ -98,6 +98,26 @@ var _task_tutorial_button: Button
 var _quest_close_button: Button
 var _combat_ui_refresh_timer := 0.0
 var _grass_sway_material: ShaderMaterial
+var _hand_model_instance: Node3D
+var quest_journal_button: Button
+var quest_journal_panel: PanelContainer
+var quest_journal_open := false
+var _cursor_was_captured_before_journal := false
+var quest_title_label: Label
+var quest_description_label: Label
+var quest_detail_status: Label
+var quest_objective_label: Label
+var quest_progress_bar: ProgressBar
+var quest_reward_label: Label
+var quest_inventory_label: Label
+var quest_account_label: Label
+var quest_accept_button: Button
+var player_gold := 0
+var player_adventure_xp := 0
+var quest_kills := 0
+var quest_reward_given := false
+var player_inventory: Dictionary = {}
+const SAVE_PROGRESS_PATH := "user://progress.cfg"
 const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
@@ -107,6 +127,7 @@ func _is_pc_build() -> bool:
 
 func _ready() -> void:
 	_load_user_settings()
+	_load_game_progress()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
 	# PC smoke test checks imported environment assets, touch UI removal, Ctrl mouse capture and task overlay lifecycle.
@@ -1444,11 +1465,6 @@ func _update_combat_timers(delta: float) -> void:
 		dodge_button.text = "РЫВОК  %.1f" % dodge_cooldown if dodge_cooldown > 0.0 else "РЫВОК"
 
 func _update_quest_simulation(delta: float) -> void:
-	if not tutorial_seen:
-		tutorial_elapsed += delta
-		if tutorial_elapsed >= 5.0:
-			tutorial_seen = true
-			_show_task_tutorial()
 	if quest_started and not quest_completed:
 		for i in range(enemies.size()):
 			var data: Dictionary = enemies[i]
@@ -1863,6 +1879,7 @@ func _apply_enemy_damage(index: int, damage: int) -> void:
 	data["hp"] = remaining_hp
 	if remaining_hp <= 0:
 		data["dying"] = true
+		quest_kills = mini(quest_kills + 1, 3)
 	enemies[index] = data
 	var core := enemy.get_node_or_null("Core") as MeshInstance3D
 	if core != null:
@@ -1899,6 +1916,7 @@ func _complete_first_quest() -> void:
 	if quest_completed:
 		return
 	quest_completed = true
+	_grant_quest_rewards()
 	player_style = "Мастерство комбо"
 	player_damage = 32
 	combo_stage = 0
@@ -1980,6 +1998,10 @@ func _refresh_combat_ui() -> void:
 			quest_status_label.text = "Исследуй древний путь"
 	if is_instance_valid(combo_status_label) and combo_window_timer <= 0.0:
 		combo_status_label.text = "КОМБО"
+	if is_instance_valid(quest_journal_button):
+		quest_journal_button.text = "▤  ЗАДАНИЯ" + ("  ✓" if quest_completed else ("  •" if quest_started else ""))
+	if is_instance_valid(quest_journal_panel):
+		_refresh_quest_journal()
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -2015,7 +2037,7 @@ func _build_hud() -> void:
 	status_column.add_child(health_bar)
 
 	quest_status_label = Label.new()
-	quest_status_label.position = Vector2(22.0, 96.0)
+	quest_status_label.position = Vector2(22.0, 154.0)
 	quest_status_label.add_theme_font_size_override("font_size", 14)
 	quest_status_label.add_theme_color_override("font_color", Color(0.77, 0.91, 1.0))
 	root.add_child(quest_status_label)
@@ -2090,6 +2112,15 @@ func _build_hud() -> void:
 	dodge_button.pressed.connect(_begin_dodge)
 	root.add_child(dodge_button)
 
+	quest_journal_button = _make_button("▤  ЗАДАНИЯ")
+	quest_journal_button.name = "QuestJournalButton"
+	quest_journal_button.position = Vector2(18.0, 98.0)
+	quest_journal_button.custom_minimum_size = Vector2(190.0, 46.0)
+	quest_journal_button.add_theme_font_size_override("font_size", 16)
+	_style_action_button(quest_journal_button, true)
+	quest_journal_button.pressed.connect(_open_quest_journal)
+	root.add_child(quest_journal_button)
+
 	var pause_button := _make_button("Ⅱ")
 	pause_button.custom_minimum_size = Vector2(58.0, 58.0)
 	pause_button.anchor_left = 1.0
@@ -2122,7 +2153,232 @@ func _build_hud() -> void:
 		controls_hint.add_theme_font_size_override("font_size", 12)
 		controls_hint.add_theme_color_override("font_color", Color(0.91, 0.94, 1.0, 0.82))
 		root.add_child(controls_hint)
+	_build_quest_journal(root)
 	_refresh_combat_ui()
+
+func _build_quest_journal(root: Control) -> void:
+	quest_journal_panel = PanelContainer.new()
+	quest_journal_panel.name = "QuestJournalPanel"
+	quest_journal_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	quest_journal_panel.offset_left = 52.0
+	quest_journal_panel.offset_right = -52.0
+	quest_journal_panel.offset_top = 42.0
+	quest_journal_panel.offset_bottom = -42.0
+	quest_journal_panel.visible = false
+	quest_journal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	quest_journal_panel.z_index = 30
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.025, 0.035, 0.055, 0.97)
+	panel_style.border_color = Color(0.72, 0.59, 0.35, 0.96)
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(8)
+	panel_style.content_margin_left = 20.0
+	panel_style.content_margin_right = 20.0
+	panel_style.content_margin_top = 18.0
+	panel_style.content_margin_bottom = 18.0
+	quest_journal_panel.add_theme_stylebox_override("panel", panel_style)
+	root.add_child(quest_journal_panel)
+
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	quest_journal_panel.add_child(layout)
+	var header := HBoxContainer.new()
+	layout.add_child(header)
+	var journal_heading := Label.new()
+	journal_heading.text = "ЖУРНАЛ ПУТЕШЕСТВЕННИКА"
+	journal_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	journal_heading.add_theme_font_size_override("font_size", 23)
+	journal_heading.add_theme_color_override("font_color", Color(0.91, 0.82, 0.62))
+	header.add_child(journal_heading)
+	var close := Button.new()
+	close.text = "✕"
+	close.custom_minimum_size = Vector2(44, 40)
+	close.pressed.connect(_close_quest_journal)
+	header.add_child(close)
+	layout.add_child(HSeparator.new())
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 18)
+	layout.add_child(body)
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(260, 0)
+	var left_style := StyleBoxFlat.new()
+	left_style.bg_color = Color(0.055, 0.065, 0.085, 0.96)
+	left_style.border_color = Color(0.32, 0.36, 0.40, 0.8)
+	left_style.set_border_width_all(1)
+	left_style.set_corner_radius_all(5)
+	left_panel.add_theme_stylebox_override("panel", left_style)
+	body.add_child(left_panel)
+	var left_content := VBoxContainer.new()
+	left_content.add_theme_constant_override("separation", 12)
+	left_panel.add_child(left_content)
+	var category := Label.new()
+	category.text = "СЮЖЕТНЫЕ ЗАДАНИЯ"
+	category.add_theme_font_size_override("font_size", 14)
+	category.add_theme_color_override("font_color", Color(0.77, 0.69, 0.53))
+	left_content.add_child(category)
+	var quest_row := Button.new()
+	quest_row.text = "✦  Пробуждение древних"
+	quest_row.custom_minimum_size = Vector2(0, 62)
+	quest_row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	quest_row.add_theme_font_size_override("font_size", 15)
+	quest_row.pressed.connect(_refresh_quest_journal)
+	left_content.add_child(quest_row)
+	var left_hint := Label.new()
+	left_hint.text = "Текущая глава\nПуть странника"
+	left_hint.add_theme_color_override("font_color", Color(0.68, 0.70, 0.73))
+	left_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_content.add_child(left_hint)
+
+	var detail := VBoxContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.add_theme_constant_override("separation", 10)
+	body.add_child(detail)
+	quest_title_label = Label.new()
+	quest_title_label.add_theme_font_size_override("font_size", 24)
+	quest_title_label.add_theme_color_override("font_color", Color(0.94, 0.85, 0.68))
+	detail.add_child(quest_title_label)
+	quest_detail_status = Label.new()
+	quest_detail_status.add_theme_font_size_override("font_size", 13)
+	quest_detail_status.add_theme_color_override("font_color", Color(0.72, 0.82, 0.91))
+	detail.add_child(quest_detail_status)
+	quest_description_label = Label.new()
+	quest_description_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quest_description_label.custom_minimum_size = Vector2(0, 74)
+	quest_description_label.add_theme_font_size_override("font_size", 15)
+	detail.add_child(quest_description_label)
+	var objective_heading := Label.new()
+	objective_heading.text = "ЦЕЛИ ЗАДАНИЯ"
+	objective_heading.add_theme_font_size_override("font_size", 14)
+	objective_heading.add_theme_color_override("font_color", Color(0.83, 0.74, 0.55))
+	detail.add_child(objective_heading)
+	quest_objective_label = Label.new()
+	quest_objective_label.add_theme_font_size_override("font_size", 15)
+	detail.add_child(quest_objective_label)
+	quest_progress_bar = ProgressBar.new()
+	quest_progress_bar.custom_minimum_size = Vector2(0, 14)
+	quest_progress_bar.max_value = 3
+	quest_progress_bar.show_percentage = false
+	detail.add_child(quest_progress_bar)
+	var reward_heading := Label.new()
+	reward_heading.text = "НАГРАДА ЗА ВЫПОЛНЕНИЕ"
+	reward_heading.add_theme_font_size_override("font_size", 14)
+	reward_heading.add_theme_color_override("font_color", Color(0.83, 0.74, 0.55))
+	detail.add_child(reward_heading)
+	quest_reward_label = Label.new()
+	quest_reward_label.add_theme_font_size_override("font_size", 15)
+	quest_reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail.add_child(quest_reward_label)
+	quest_inventory_label = Label.new()
+	quest_inventory_label.add_theme_color_override("font_color", Color(0.72, 0.82, 0.88))
+	quest_inventory_label.add_theme_font_size_override("font_size", 13)
+	detail.add_child(quest_inventory_label)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail.add_child(spacer)
+	var footer := HBoxContainer.new()
+	detail.add_child(footer)
+	quest_account_label = Label.new()
+	quest_account_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quest_account_label.add_theme_color_override("font_color", Color(0.85, 0.79, 0.66))
+	footer.add_child(quest_account_label)
+	quest_accept_button = Button.new()
+	quest_accept_button.custom_minimum_size = Vector2(220, 48)
+	quest_accept_button.pressed.connect(_accept_first_quest)
+	footer.add_child(quest_accept_button)
+	_refresh_quest_journal()
+
+func _open_quest_journal() -> void:
+	if not is_instance_valid(quest_journal_panel):
+		return
+	_cursor_was_captured_before_journal = _is_pc_build() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	quest_journal_panel.visible = true
+	quest_journal_open = true
+	if _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_refresh_quest_journal()
+
+func _close_quest_journal() -> void:
+	if is_instance_valid(quest_journal_panel):
+		quest_journal_panel.visible = false
+	quest_journal_open = false
+	if _cursor_was_captured_before_journal and _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_cursor_was_captured_before_journal = false
+
+func _refresh_quest_journal() -> void:
+	if not is_instance_valid(quest_title_label):
+		return
+	quest_title_label.text = "Пробуждение древних"
+	quest_description_label.text = "У древнего пути пробудились три хранителя. Исследуй поляну, одолей существ и открой мастерство комбо."
+	quest_progress_bar.max_value = 3
+	quest_progress_bar.value = quest_kills
+	if quest_completed:
+		quest_detail_status.text = "ЗАВЕРШЕНО  ·  НАГРАДА ВЫДАНА АВТОМАТИЧЕСКИ"
+		quest_objective_label.text = "✓ Побеждено хранителей: 3 / 3"
+		quest_accept_button.text = "ЗАДАНИЕ ВЫПОЛНЕНО"
+		quest_accept_button.disabled = true
+	elif quest_started:
+		quest_detail_status.text = "АКТИВНОЕ ЗАДАНИЕ"
+		quest_objective_label.text = "Победить хранителей: %d / 3" % quest_kills
+		quest_accept_button.text = "ЗАДАНИЕ ПРИНЯТО"
+		quest_accept_button.disabled = true
+	else:
+		quest_detail_status.text = "НОВОЕ СЮЖЕТНОЕ ЗАДАНИЕ"
+		quest_objective_label.text = "Победить хранителей: 0 / 3"
+		quest_accept_button.text = "ПРИНЯТЬ ЗАДАНИЕ"
+		quest_accept_button.disabled = false
+	quest_reward_label.text = "150 опыта приключений\n100 золотых монет\nПечать странника ×1"
+	quest_inventory_label.text = "В сумке: Печать странника ×%d" % int(player_inventory.get("wanderer_seal", 0))
+	quest_account_label.text = "ОПЫТ %d     МОНЕТЫ %d" % [player_adventure_xp, player_gold]
+
+func _accept_first_quest() -> void:
+	if quest_started or quest_completed:
+		return
+	_start_first_quest()
+	_refresh_quest_journal()
+	_close_quest_journal()
+
+func _load_game_progress() -> void:
+	var config := ConfigFile.new()
+	if config.load(SAVE_PROGRESS_PATH) != OK:
+		return
+	player_gold = int(config.get_value("player", "gold", 0))
+	player_adventure_xp = int(config.get_value("player", "adventure_xp", 0))
+	quest_completed = bool(config.get_value("quests", "first_completed", false))
+	quest_reward_given = bool(config.get_value("quests", "first_reward_given", quest_completed))
+	if config.has_section("inventory"):
+		for key in config.get_section_keys("inventory"):
+			player_inventory[key] = int(config.get_value("inventory", key, 0))
+	if quest_completed:
+		quest_started = false
+		quest_kills = 3
+		player_damage = 32
+		player_style = "Мастерство комбо"
+
+func _save_game_progress() -> void:
+	var config := ConfigFile.new()
+	config.set_value("player", "gold", player_gold)
+	config.set_value("player", "adventure_xp", player_adventure_xp)
+	config.set_value("quests", "first_completed", quest_completed)
+	config.set_value("quests", "first_reward_given", quest_reward_given)
+	for key in player_inventory.keys():
+		config.set_value("inventory", str(key), int(player_inventory[key]))
+	var error_code := config.save(SAVE_PROGRESS_PATH)
+	if error_code != OK:
+		push_warning("Could not save player progress: %s" % error_string(error_code))
+
+func _grant_quest_rewards() -> void:
+	if quest_reward_given:
+		return
+	player_gold += 100
+	player_adventure_xp += 150
+	player_inventory["wanderer_seal"] = int(player_inventory.get("wanderer_seal", 0)) + 1
+	quest_reward_given = true
+	_save_game_progress()
+	_refresh_quest_journal()
+	_show_message("Награда получена: +150 опыта, +100 монет, Печать странника ×1")
 
 func _style_action_button(button: Button, primary: bool) -> void:
 	button.focus_mode = Control.FOCUS_NONE
