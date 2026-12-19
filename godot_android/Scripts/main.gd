@@ -92,6 +92,10 @@ var _sway_nodes: Array[Dictionary] = []
 var _sway_clock := 0.0
 var _task_tutorial_tween: Tween
 var _task_dialog_open := false
+var _task_tutorial_overlay: ColorRect
+var _quest_overlay: ColorRect
+var _task_tutorial_button: Button
+var _quest_close_button: Button
 var _combat_ui_refresh_timer := 0.0
 var _grass_sway_material: ShaderMaterial
 const USER_SETTINGS_PATH := "user://settings.cfg"
@@ -102,6 +106,42 @@ func _ready() -> void:
 	_load_user_settings()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
+	# PC smoke test checks imported environment assets, touch UI removal, Ctrl mouse capture and task overlay lifecycle.
+	if "--smoke-pc" in OS.get_cmdline_user_args():
+		if not OS.has_feature("pc"):
+			push_error("PC_FEATURE_NOT_ENABLED")
+			get_tree().quit(1)
+			return
+		await _build_world()
+		_build_hud()
+		started = true
+		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material)
+		var touch_ui_hidden := not joystick.visible and not attack_button.visible and not dodge_button.visible
+		var ctrl_event := InputEventKey.new()
+		ctrl_event.keycode = KEY_CTRL
+		ctrl_event.pressed = true
+		_unhandled_input(ctrl_event)
+		var ctrl_releases := Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+		ctrl_event.pressed = false
+		_unhandled_input(ctrl_event)
+		var ctrl_recaptures := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		_show_task_tutorial()
+		await get_tree().process_frame
+		var tutorial_open := _task_dialog_open and is_instance_valid(_task_tutorial_button)
+		if is_instance_valid(_task_tutorial_button):
+			_task_tutorial_button.emit_signal("pressed")
+		await get_tree().process_frame
+		var quest_open := _task_dialog_open and is_instance_valid(_quest_overlay) and is_instance_valid(_quest_close_button)
+		if is_instance_valid(_quest_close_button):
+			_quest_close_button.emit_signal("pressed")
+		await get_tree().process_frame
+		var quest_closed := not _task_dialog_open and not is_instance_valid(_quest_overlay)
+		if assets_ok and touch_ui_hidden and ctrl_releases and ctrl_recaptures and tutorial_open and quest_open and quest_closed:
+			print("WINDOWS_PC_FEATURES_SMOKE_TEST_OK sway_nodes=", _sway_nodes.size())
+		else:
+			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s ctrl=%s/%s tutorial=%s quest=%s/%s" % [assets_ok, touch_ui_hidden, ctrl_releases, ctrl_recaptures, tutorial_open, quest_open, quest_closed])
+		get_tree().quit(0 if assets_ok and touch_ui_hidden and ctrl_releases and ctrl_recaptures and tutorial_open and quest_open and quest_closed else 1)
+		return
 	# CI smoke tests exercise both the imported 3D world and the interactive menu.
 	if "--smoke-world" in OS.get_cmdline_user_args():
 		await _build_world()
@@ -1482,6 +1522,7 @@ func _show_task_tutorial() -> void:
 		return
 	_task_dialog_open = true
 	var shade := ColorRect.new()
+	_task_tutorial_overlay = shade
 	shade.color = Color(0.015, 0.025, 0.04, 0.56)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1495,6 +1536,7 @@ func _show_task_tutorial() -> void:
 	card.offset_bottom = 98
 	shade.add_child(card)
 	var button := Button.new()
+	_task_tutorial_button = button
 	button.text = "▤  ЗАДАНИЯ"
 	button.custom_minimum_size = Vector2(280, 68)
 	button.add_theme_font_size_override("font_size", 22)
@@ -1506,6 +1548,8 @@ func _show_task_tutorial() -> void:
 		if is_instance_valid(_task_tutorial_tween):
 			_task_tutorial_tween.kill()
 		_task_dialog_open = false
+		_task_tutorial_overlay = null
+		_task_tutorial_button = null
 		shade.queue_free()
 		_open_first_quest_menu()
 	)
@@ -1515,6 +1559,7 @@ func _open_first_quest_menu() -> void:
 		return
 	_task_dialog_open = true
 	var shade := ColorRect.new()
+	_quest_overlay = shade
 	shade.color = Color(0.015, 0.025, 0.04, 0.78)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_layer.add_child(shade)
@@ -1555,15 +1600,20 @@ func _open_first_quest_menu() -> void:
 	right.add_child(accept)
 	accept.pressed.connect(func():
 		_task_dialog_open = false
+		_quest_overlay = null
+		_quest_close_button = null
 		shade.queue_free()
 		_start_first_quest()
 	)
 	var close_button := Button.new()
+	_quest_close_button = close_button
 	close_button.text = "ЗАКРЫТЬ"
 	close_button.custom_minimum_size = Vector2(0, 42)
 	right.add_child(close_button)
 	close_button.pressed.connect(func():
 		_task_dialog_open = false
+		_quest_overlay = null
+		_quest_close_button = null
 		shade.queue_free()
 	)
 
