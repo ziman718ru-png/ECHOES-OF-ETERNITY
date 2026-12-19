@@ -68,41 +68,41 @@ func _apply_mobile_optimizations() -> void:
 	var screen_size := DisplayServer.screen_get_size()
 	var pixel_count := int(screen_size.x) * int(screen_size.y)
 	var cpu_cores := OS.get_processor_count()
+	var model := OS.get_model_name().to_lower()
 	var adapter := (RenderingServer.get_video_adapter_name() + " " + RenderingServer.get_video_adapter_vendor()).to_lower()
-	# Conservative startup tiers; the live FPS controller fine-tunes resolution.
-	# Unknown GPUs stay on Balanced rather than assuming flagship performance.
-	if cpu_cores <= 4 or pixel_count >= 2500000:
+	# Avoid classifying a low-cost 8-core phone as a flagship from CPU count alone.
+	# Infinix Hot 50i is deliberately assigned Performance until physical profiling proves otherwise.
+	var known_entry_phone := model.contains("hot 50i") or model.contains("redmi a") or model.contains("galaxy a0")
+	var known_fast_gpu := adapter.contains("adreno 7") or adapter.contains("adreno 8") or adapter.contains("mali-g7") or adapter.contains("immortalis")
+	if known_entry_phone or cpu_cores <= 4 or pixel_count >= 2500000:
 		_quality_profile_name = "performance"
 		_min_render_scale = 0.55
-		_max_render_scale = 0.78
-		_render_scale = 0.68
-		_target_low_fps = 42.0
-		_target_high_fps = 52.0
-	elif cpu_cores >= 8 and pixel_count <= 1600000 and adapter.length() > 0:
+		_max_render_scale = 0.72
+		_render_scale = 0.65
+		_target_low_fps = 27.0
+		_target_high_fps = 33.0
+	elif cpu_cores >= 8 and pixel_count <= 1600000 and known_fast_gpu:
 		_quality_profile_name = "quality"
-		_min_render_scale = 0.68
-		_max_render_scale = 0.95
+		_min_render_scale = 0.70
+		_max_render_scale = 0.92
 		_render_scale = 0.86
 		_target_low_fps = 48.0
-		_target_high_fps = 58.0
+		_target_high_fps = 57.0
 	else:
 		_quality_profile_name = "balanced"
 		_min_render_scale = 0.60
-		_max_render_scale = 0.88
-		_render_scale = 0.78
-		_target_low_fps = 45.0
-		_target_high_fps = 55.0
+		_max_render_scale = 0.82
+		_render_scale = 0.74
+		_target_low_fps = 40.0
+		_target_high_fps = 50.0
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	viewport.scaling_3d_scale = _render_scale
 	viewport.mesh_lod_threshold = 1.5
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
-	# The prototype has no active rigid-body simulation; use a modest fixed tick.
 	Engine.physics_ticks_per_second = 30
-	# Godot Compatibility renderer supplies automatic frustum culling. GPU
-	# occlusion culling is unavailable here, so visibility ranges trim distant meshes.
-	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, adapter])
-
+	# Compatibility renderer provides frustum culling; explicit distance LOD is used as fallback.
+	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, model: %s, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, model, adapter])
 func _process(delta: float) -> void:
 	if loading_active and is_instance_valid(download_request):
 		var total := download_request.get_body_size()
@@ -135,7 +135,7 @@ func _update_dynamic_quality(delta: float) -> void:
 	_quality_timer += delta
 	_quality_frame_time += delta
 	_quality_frames += 1
-	if _quality_timer < 1.0:
+	if _quality_timer < 2.0:
 		return
 	var measured_fps := float(_quality_frames) / maxf(_quality_frame_time, 0.001)
 	_quality_timer = 0.0
@@ -145,27 +145,25 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples += 1
 		_good_samples = 0
 		if _slow_samples >= 2:
-			if _render_scale > 0.60:
-				_render_scale = maxf(0.60, _render_scale - 0.10)
+			if _render_scale > _min_render_scale:
+				_render_scale = maxf(_min_render_scale, _render_scale - 0.06)
 				get_viewport().scaling_3d_scale = _render_scale
 			elif is_instance_valid(_sun_light) and _sun_light.shadow_enabled:
-				# Keep full shadows on capable phones; disable them only as a last resort.
 				_sun_light.shadow_enabled = false
 			_slow_samples = 0
 	elif measured_fps > _target_high_fps:
 		_good_samples += 1
 		_slow_samples = 0
-		if _good_samples >= 5:
-			if _render_scale < 0.90:
-				_render_scale = minf(0.90, _render_scale + 0.025)
+		if _good_samples >= 4:
+			if _render_scale < _max_render_scale:
+				_render_scale = minf(_max_render_scale, _render_scale + 0.02)
 				get_viewport().scaling_3d_scale = _render_scale
-			elif is_instance_valid(_sun_light) and not _sun_light.shadow_enabled:
+			elif is_instance_valid(_sun_light) and not _sun_light.shadow_enabled and _quality_profile_name != "performance":
 				_sun_light.shadow_enabled = true
 			_good_samples = 0
 	else:
 		_slow_samples = 0
 		_good_samples = 0
-
 func _unhandled_input(event: InputEvent) -> void:
 	if not started:
 		return
@@ -391,6 +389,11 @@ func _build_world() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.48, 0.55, 0.72)
 	env.ambient_light_energy = 0.7
+	# Mobile-safe baseline: no expensive screen-space effects.
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.glow_enabled = false
+	env.volumetric_fog_enabled = false
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.48, 0.57, 0.66)
 	env.fog_density = 0.006
@@ -400,8 +403,8 @@ func _build_world() -> void:
 	_sun_light = DirectionalLight3D.new()
 	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
 	_sun_light.light_energy = 1.15
-	_sun_light.shadow_enabled = true
-	_sun_light.directional_shadow_max_distance = 28.0
+	_sun_light.shadow_enabled = _quality_profile_name != "performance"
+	_sun_light.directional_shadow_max_distance = 18.0 if _quality_profile_name == "balanced" else 24.0
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
@@ -422,7 +425,7 @@ func _build_world() -> void:
 	player.reset_physics_interpolation()
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 1.65, 0)
-	camera.far = 58.0
+	camera.far = 44.0 if _quality_profile_name == "performance" else (50.0 if _quality_profile_name == "balanced" else 58.0)
 	camera.current = true
 	player.add_child(camera)
 
