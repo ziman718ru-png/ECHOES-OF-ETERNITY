@@ -576,13 +576,13 @@ func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: 
 		root_geometry.visibility_range_begin = near_distance
 		root_geometry.visibility_range_end = far_distance
 		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root_geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := node as GeometryInstance3D
 		geometry.visibility_range_begin = near_distance
 		geometry.visibility_range_end = far_distance
 		geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _make_mobile_lod_proxy(lod_type: String) -> Node3D:
 	var proxy := Node3D.new()
