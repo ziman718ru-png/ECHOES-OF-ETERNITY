@@ -7,6 +7,13 @@ const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 
 var player: Node3D
 var camera: Camera3D
+var camera_pitch := 0.0
+var _camera_touch_index := -1
+var _camera_sensitivity := 0.0045
+var _master_volume := 0.85
+var castle_menu_diorama: Node3D
+var _menu_background_timer := 0.0
+var _castle_background_active := false
 var menu_layer: CanvasLayer
 var menu_column: VBoxContainer
 var hud_layer: CanvasLayer
@@ -72,10 +79,15 @@ func _load_user_settings() -> void:
 	var config := ConfigFile.new()
 	if config.load(USER_SETTINGS_PATH) == OK:
 		_motion_smoothing_enabled = bool(config.get_value("graphics", "motion_smoothing", false))
+		_camera_sensitivity = float(config.get_value("controls", "camera_sensitivity", 0.0045))
+		_master_volume = float(config.get_value("audio", "master_volume", 0.85))
+		AudioServer.set_bus_volume_db(0, linear_to_db(clampf(_master_volume, 0.0, 1.0)))
 
 func _save_user_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("graphics", "motion_smoothing", _motion_smoothing_enabled)
+	config.set_value("controls", "camera_sensitivity", _camera_sensitivity)
+	config.set_value("audio", "master_volume", _master_volume)
 	var err := config.save(USER_SETTINGS_PATH)
 	if err != OK:
 		push_warning("Could not save graphics settings: %s" % error_string(err))
@@ -130,6 +142,12 @@ func _apply_mobile_optimizations() -> void:
 func _process(delta: float) -> void:
 	if not started and not _menu_float_nodes.is_empty():
 		_menu_time += delta
+		_menu_background_timer += delta
+		if _menu_background_timer >= 12.0:
+			_menu_background_timer = 0.0
+			_castle_background_active = not _castle_background_active
+			if is_instance_valid(menu_diorama): menu_diorama.visible = not _castle_background_active
+			if is_instance_valid(castle_menu_diorama): castle_menu_diorama.visible = _castle_background_active
 		for i in range(_menu_float_nodes.size()):
 			var floating_node: Node3D = _menu_float_nodes[i]
 			if is_instance_valid(floating_node):
@@ -150,19 +168,27 @@ func _process(delta: float) -> void:
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _physics_process(delta: float) -> void:
-	if not started or not is_instance_valid(player):
+	if not started or not is_instance_valid(player) or not player is CharacterBody3D:
 		return
-	# Apply camera/player rotation and movement on fixed ticks so Godot can
-	# interpolate transforms smoothly between physics updates.
 	player.rotation.y = yaw
+	camera.rotation.x = camera_pitch
 	var stick := Vector2.ZERO
 	if is_instance_valid(joystick):
 		stick = joystick.get("output")
-	var direction := player.global_transform.basis.x * stick.x
-	direction += player.global_transform.basis.z * stick.y
+	var right := player.global_transform.basis.x
+	var forward := -player.global_transform.basis.z
+	var direction := right * stick.x - forward * stick.y
 	direction.y = 0.0
-	if direction.length() > 0.08:
-		player.global_position += direction.normalized() * 4.5 * minf(stick.length(), 1.0) * delta
+	if direction.length() > 1.0:
+		direction = direction.normalized()
+	var body := player as CharacterBody3D
+	body.velocity.x = direction.x * 4.5 * minf(stick.length(), 1.0)
+	body.velocity.z = direction.z * 4.5 * minf(stick.length(), 1.0)
+	if not body.is_on_floor():
+		body.velocity.y -= 18.0 * delta
+	else:
+		body.velocity.y = -0.25
+	body.move_and_slide()
 
 func _update_dynamic_quality(delta: float) -> void:
 	_quality_timer += delta
@@ -200,13 +226,21 @@ func _update_dynamic_quality(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not started:
 		return
-	if event is InputEventScreenDrag and event.position.x > get_viewport().size.x * 0.42:
-		yaw -= event.relative.x * 0.004
+	if event is InputEventScreenTouch:
+		if event.pressed and event.position.x >= get_viewport().get_visible_rect().size.x * 0.5 and _camera_touch_index == -1:
+			_camera_touch_index = event.index
+		elif not event.pressed and event.index == _camera_touch_index:
+			_camera_touch_index = -1
+	elif event is InputEventScreenDrag and event.index == _camera_touch_index:
+		yaw -= event.relative.x * _camera_sensitivity
+		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-72.0), deg_to_rad(72.0))
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		yaw -= event.relative.x * 0.004
+		yaw -= event.relative.x * _camera_sensitivity
+		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-72.0), deg_to_rad(72.0))
 
 func _build_menu() -> void:
 	_build_menu_diorama()
+	_build_castle_menu_diorama()
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
 	add_child(menu_layer)
@@ -466,6 +500,72 @@ func _build_menu_diorama() -> void:
 		_menu_float_origins.append(sparkle.position)
 		_menu_spin_speeds.append(0.12 if i % 2 == 0 else -0.1)
 
+func _build_castle_menu_diorama() -> void:
+	castle_menu_diorama = Node3D.new()
+	castle_menu_diorama.name = "SunsetCastleMenuBackdrop"
+	castle_menu_diorama.visible = false
+	add_child(castle_menu_diorama)
+	var world_env := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.34,0.13,0.24)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(1.0,0.47,0.31)
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	world_env.environment = env
+	castle_menu_diorama.add_child(world_env)
+	var sun_light := DirectionalLight3D.new()
+	sun_light.rotation_degrees = Vector3(-28,-35,0)
+	sun_light.light_color = Color(1.0,0.47,0.25)
+	sun_light.light_energy = 1.8
+	sun_light.shadow_enabled = false
+	castle_menu_diorama.add_child(sun_light)
+	var castle_camera := Camera3D.new()
+	castle_camera.position = Vector3(0,5.2,20)
+	castle_camera.fov = 48.0
+	castle_camera.look_at(Vector3(0,3.2,0),Vector3.UP)
+	castle_menu_diorama.add_child(castle_camera)
+	var cliff := BoxMesh.new()
+	cliff.size = Vector3(42,1.4,34)
+	_add_menu_mesh(castle_menu_diorama,cliff,Vector3(0,-1.7,-2),_material(Color(0.18,0.20,0.19)),Vector3.ONE,Vector3.ZERO,"CastleCliff")
+	for i in range(5):
+		var tower := BoxMesh.new()
+		tower.size = Vector3(2.0+float(i%2)*0.45,5.0+float(i%3)*1.1,2.1)
+		var x := float(i-2)*3.1
+		_add_menu_mesh(castle_menu_diorama,tower,Vector3(x,1.3,-1.0),_material(Color(0.18,0.14,0.20)),Vector3.ONE,Vector3.ZERO,"CastleTower")
+		var roof := PrismMesh.new()
+		roof.size = Vector3(2.7,2.2,2.7)
+		_add_menu_mesh(castle_menu_diorama,roof,Vector3(x,4.7+float(i%3)*0.55,-1.0),_material(Color(0.12,0.10,0.18)),Vector3.ONE,Vector3(0,45,0),"CastleRoof")
+	var wall := BoxMesh.new()
+	wall.size = Vector3(16,3.4,1.5)
+	_add_menu_mesh(castle_menu_diorama,wall,Vector3(0,-0.2,0.2),_material(Color(0.22,0.16,0.22)),Vector3.ONE,Vector3.ZERO,"CastleWall")
+	for i in range(11):
+		var battlement := BoxMesh.new()
+		battlement.size = Vector3(0.8,0.9,1.0)
+		_add_menu_mesh(castle_menu_diorama,battlement,Vector3(-7.3+float(i)*1.46,1.8,0.2),_material(Color(0.25,0.18,0.23)),Vector3.ONE,Vector3.ZERO,"CastleBattlement")
+	var gate_pillar := CylinderMesh.new()
+	gate_pillar.top_radius = 0.42
+	gate_pillar.bottom_radius = 0.52
+	gate_pillar.height = 3.0
+	gate_pillar.radial_segments = 8
+	for side in [-1.0,1.0]:
+		_add_menu_mesh(castle_menu_diorama,gate_pillar,Vector3(side*2.3,-0.2,1.2),_material(Color(0.37,0.22,0.24)),Vector3.ONE,Vector3.ZERO,"SunsetGatePillar")
+	var arch := BoxMesh.new()
+	arch.size = Vector3(5.2,0.5,1.2)
+	_add_menu_mesh(castle_menu_diorama,arch,Vector3(0,1.5,1.2),_material(Color(0.43,0.25,0.24)),Vector3.ONE,Vector3.ZERO,"SunsetGateLintel")
+	var sun_disc := SphereMesh.new()
+	sun_disc.radius = 2.6
+	sun_disc.height = 0.25
+	var sun_mat := _material(Color(1.0,0.65,0.25),true)
+	sun_mat.emission_energy_multiplier = 2.2
+	_add_menu_mesh(castle_menu_diorama,sun_disc,Vector3(7.5,3.2,-7),sun_mat,Vector3.ONE,Vector3(90,0,0),"SunsetDisc")
+	for i in range(13):
+		var island := SphereMesh.new()
+		island.radius = 0.5+float(i%3)*0.22
+		island.height = 1.0
+		_add_menu_mesh(castle_menu_diorama,island,Vector3(-9.0+float(i)*1.5,4.0+sin(float(i))*1.3,-8.0),_material(Color(0.23,0.18,0.25)),Vector3(1.0,1.3,0.8),Vector3(0,float(i)*13,12),"FloatingSkyIsland")
+
 func rng_safe_lerp(from_value: float, to_value: float, weight: float) -> float:
 	return lerpf(from_value, to_value, clampf(weight, 0.0, 1.0))
 
@@ -600,11 +700,42 @@ func _open_menu_settings() -> void:
 	_play_ui_sound("back")
 	var dialog := AcceptDialog.new()
 	dialog.title = "НАСТРОЙКИ"
-	dialog.dialog_text = "Графика автоматически подбирается под возможности телефона.\n\nПрофиль: %s\nЦелевая частота: %d–%d FPS\n\nПлавность движения можно изменить в настройках графики после входа в игру." % [_quality_profile_name.to_upper(), int(_target_low_fps), int(_target_high_fps)]
+	var content := VBoxContainer.new()
+	content.custom_minimum_size = Vector2(430, 0)
+	content.add_theme_constant_override("separation", 12)
+	var graphics := Label.new()
+	graphics.text = "ГРАФИКА · %s · динамическое разрешение" % _quality_profile_name.to_upper()
+	content.add_child(graphics)
+	var smooth := CheckButton.new()
+	smooth.text = "Плавная интерполяция движения"
+	smooth.button_pressed = _motion_smoothing_enabled
+	smooth.toggled.connect(_on_motion_smoothing_toggled)
+	content.add_child(smooth)
+	var sensitivity_label := Label.new()
+	sensitivity_label.text = "Чувствительность камеры"
+	content.add_child(sensitivity_label)
+	var sensitivity := HSlider.new()
+	sensitivity.min_value = 0.0015
+	sensitivity.max_value = 0.009
+	sensitivity.step = 0.0005
+	sensitivity.value = _camera_sensitivity
+	sensitivity.value_changed.connect(func(value: float): _camera_sensitivity = value; _save_user_settings())
+	content.add_child(sensitivity)
+	var audio_label := Label.new()
+	audio_label.text = "Громкость"
+	content.add_child(audio_label)
+	var volume := HSlider.new()
+	volume.min_value = 0.0
+	volume.max_value = 1.0
+	volume.step = 0.05
+	volume.value = _master_volume
+	volume.value_changed.connect(func(value: float): _master_volume = value; AudioServer.set_bus_volume_db(0, linear_to_db(maxf(value, 0.001))); _save_user_settings())
+	content.add_child(volume)
+	dialog.add_child(content)
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered(Vector2i(430, 250))
+	dialog.popup_centered(Vector2i(500, 380))
 
 func _open_credits() -> void:
 	_play_ui_sound("back")
@@ -684,8 +815,12 @@ func _set_menu_loading(is_loading: bool) -> void:
 	loading_label.visible = true
 	loading_bar.visible = is_loading
 	for child in menu_column.get_children():
-		if child is Button:
-			child.disabled = is_loading
+		if child == loading_label or child == loading_bar:
+			child.visible = true
+		else:
+			child.visible = not is_loading
+			if child is Button:
+				child.disabled = is_loading
 
 func _start_world() -> void:
 	loading_active = false
@@ -735,8 +870,7 @@ func _build_world() -> void:
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
-	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
-	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
+	_add_terrain_and_path()
 	# Batched low-cost forest is always present; a small number of detailed
 	# foreground assets add visual variety without flooding mobile draw calls.
 	await _add_polyhaven_models()
@@ -744,16 +878,26 @@ func _build_world() -> void:
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
 
-	player = Node3D.new()
-	player.name = "Player"
-	player.position = Vector3(0, 0.1, 5)
-	add_child(player)
-	player.reset_physics_interpolation()
+	var body := CharacterBody3D.new()
+	body.name = "Player"
+	body.position = Vector3(0, 0.08, 5)
+	body.floor_snap_length = 0.25
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.34
+	capsule.height = 1.72
+	var collider := CollisionShape3D.new()
+	collider.name = "PlayerHitbox"
+	collider.shape = capsule
+	collider.position.y = 0.88
+	body.add_child(collider)
+	player = body
+	add_child(body)
+	body.reset_physics_interpolation()
 	camera = Camera3D.new()
-	camera.position = Vector3(0, 1.65, 0)
+	camera.position = Vector3(0, 1.62, 0)
 	camera.far = 44.0 if _quality_profile_name == "performance" else (50.0 if _quality_profile_name == "balanced" else 58.0)
 	camera.current = true
-	player.add_child(camera)
+	body.add_child(camera)
 
 func _add_box(label: String, pos: Vector3, size: Vector3, color: Color) -> void:
 	var mesh_node := MeshInstance3D.new()
@@ -902,47 +1046,36 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_layer.add_child(root)
 	info_label = Label.new()
-	info_label.text = "Лес Этерии"
+	info_label.text = ""
 	info_label.position = Vector2(24, 28)
 	info_label.add_theme_font_size_override("font_size", 26)
+	info_label.visible = false
 	root.add_child(info_label)
 	joystick = Control.new()
 	joystick.name = "VirtualJoystick"
 	joystick.set_script(load("res://Scripts/virtual_joystick.gd"))
 	joystick.anchor_left = 0.0
-	joystick.anchor_right = 0.0
-	joystick.anchor_top = 1.0
+	joystick.anchor_right = 0.5
+	joystick.anchor_top = 0.0
 	joystick.anchor_bottom = 1.0
-	joystick.offset_left = 28
-	joystick.offset_right = 220
-	joystick.offset_top = -220
-	joystick.offset_bottom = -28
+	joystick.offset_left = 0
+	joystick.offset_right = 0
+	joystick.offset_top = 0
+	joystick.offset_bottom = 0
 	joystick.z_index = 10
 	root.add_child(joystick)
-	var magic := _make_button("ИМПУЛЬС")
-	magic.anchor_left = 1.0
-	magic.anchor_right = 1.0
-	magic.anchor_top = 1.0
-	magic.anchor_bottom = 1.0
-	magic.offset_left = -230
-	magic.offset_right = -24
-	magic.offset_top = -130
-	magic.offset_bottom = -42
-	magic.pressed.connect(_magic_pulse)
-	root.add_child(magic)
-	var hint := Label.new()
-	hint.text = "Левая сторона — движение · Правая — обзор"
-	hint.anchor_left = 0.5
-	hint.anchor_right = 1.0
-	hint.anchor_top = 0.0
-	hint.anchor_bottom = 0.0
-	hint.offset_left = 8
-	hint.offset_right = -18
-	hint.offset_top = 24
-	hint.offset_bottom = 52
-	hint.add_theme_font_size_override("font_size", 16)
-	hint.add_theme_color_override("font_color", Color(0.85, 0.88, 0.95))
-	root.add_child(hint)
+	var pause_button := _make_button("Ⅱ")
+	pause_button.custom_minimum_size = Vector2(54, 54)
+	pause_button.anchor_left = 1.0
+	pause_button.anchor_right = 1.0
+	pause_button.anchor_top = 0.0
+	pause_button.anchor_bottom = 0.0
+	pause_button.offset_left = -72
+	pause_button.offset_right = -18
+	pause_button.offset_top = 18
+	pause_button.offset_bottom = 72
+	pause_button.pressed.connect(_open_pause_menu)
+	root.add_child(pause_button)
 
 func _make_button(label_text: String) -> Button:
 	var button := Button.new()
@@ -953,17 +1086,98 @@ func _make_button(label_text: String) -> Button:
 	button.pressed.connect(_play_ui_sound.bind("confirm"))
 	return button
 
-func _magic_pulse() -> void:
-	if pulse_cooldown > 0.0:
-		return
-	pulse_cooldown = 1.0
-	info_label.text = "Магический импульс! Энергия восстановится через мгновение."
+func _open_pause_menu() -> void:
+	_play_ui_sound("back")
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "ПАУЗА"
+	dialog.dialog_text = "Продолжить путешествие?"
+	dialog.confirmed.connect(func(): dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(360, 180))
 
 func _show_message(message: String) -> void:
 	var dialog := AcceptDialog.new()
 	dialog.dialog_text = message
 	add_child(dialog)
 	dialog.popup_centered()
+
+func _add_terrain_and_path() -> void:
+	var ground := StaticBody3D.new()
+	ground.name = "TerrainCollision"
+	var ground_shape := BoxShape3D.new()
+	ground_shape.size = Vector3(70.0, 0.55, 70.0)
+	var ground_collider := CollisionShape3D.new()
+	ground_collider.shape = ground_shape
+	ground_collider.position.y = -0.28
+	ground.add_child(ground_collider)
+	add_child(ground)
+	var floor_mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(70.0, 70.0)
+	floor_mesh.mesh = plane
+	floor_mesh.position.y = -0.005
+	var grass_shader := Shader.new()
+	grass_shader.code = """
+shader_type spatial;
+void fragment() {
+ vec2 p = UV * 70.0;
+ float n = fract(sin(dot(floor(p * 0.43), vec2(127.1,311.7))) * 43758.5453);
+ float fleck = smoothstep(0.68, 0.98, fract(sin(dot(floor(p*2.7),vec2(23.4,91.7)))*15731.743));
+ ALBEDO = mix(vec3(0.12,0.22,0.12),vec3(0.19,0.29,0.15),n*0.55)+vec3(0.035,0.045,0.018)*fleck;
+ ROUGHNESS = 0.96;
+}
+"""
+	var grass_material := ShaderMaterial.new()
+	grass_material.shader = grass_shader
+	floor_mesh.material_override = grass_material
+	add_child(floor_mesh)
+	var road := MeshInstance3D.new()
+	road.name = "WindingAncientRoad"
+	var mesh := ArrayMesh.new()
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for i in range(49):
+		var z := 9.0 - float(i)*0.58
+		var bend := sin(float(i)*0.13)*1.2
+		var width := 2.0 + sin(float(i)*0.31)*0.22
+		vertices.append(Vector3(bend-width,0.025,z))
+		vertices.append(Vector3(bend+width,0.025,z))
+		uvs.append(Vector2(0,float(i)*0.18))
+		uvs.append(Vector2(1,float(i)*0.18))
+		if i < 48:
+			var k := i*2
+			indices.append_array(PackedInt32Array([k,k+2,k+1,k+1,k+2,k+3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	road.mesh = mesh
+	var dirt_shader := Shader.new()
+	dirt_shader.code = """
+shader_type spatial;
+void fragment(){
+ float grain=fract(sin(dot(floor(UV*vec2(34.0,190.0)),vec2(12.9898,78.233)))*43758.5453);
+ ALBEDO=mix(vec3(0.27,0.20,0.14),vec3(0.42,0.31,0.20),grain*0.75);
+ ROUGHNESS=1.0;
+}
+"""
+	var dirt_material := ShaderMaterial.new()
+	dirt_material.shader = dirt_shader
+	road.material_override = dirt_material
+	add_child(road)
+	var road_body := StaticBody3D.new()
+	road_body.name = "RoadCollision"
+	var road_shape := BoxShape3D.new()
+	road_shape.size = Vector3(4.4,0.18,28.0)
+	var road_collider := CollisionShape3D.new()
+	road_collider.shape = road_shape
+	road_collider.position = Vector3(0,-0.01,-5.0)
+	road_body.add_child(road_collider)
+	add_child(road_body)
 
 func _add_polyhaven_models() -> bool:
 	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
@@ -1018,7 +1232,7 @@ func _add_polyhaven_models() -> bool:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
-	var tree_count := 16 if _quality_profile_name == "performance" else (24 if _quality_profile_name == "balanced" else 30)
+	var tree_count := 18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42)
 	for i in range(tree_count):
 		var x := rng.randf_range(-30.0, 30.0)
 		var z := rng.randf_range(-29.0, 23.0)
@@ -1035,7 +1249,7 @@ func _add_polyhaven_models() -> bool:
 		await get_tree().process_frame
 
 	if not foliage_scenes.is_empty():
-		var foliage_count := 22 if _quality_profile_name == "performance" else (36 if _quality_profile_name == "balanced" else 52)
+		var foliage_count := 80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190)
 		for i in range(foliage_count):
 			var x := rng.randf_range(-31.0, 31.0)
 			var z := rng.randf_range(-29.0, 23.0)
@@ -1064,9 +1278,25 @@ func _add_polyhaven_models() -> bool:
 	return true
 
 func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: String) -> void:
-	# Detailed imported nature models are shown close to the camera; simple LODs take over farther away.
+	# Imported trees and rocks receive simple physics proxies; foliage remains decorative.
 	var near_distance := 13.0 if lod_type == "foliage" else LOD_NEAR_DISTANCE
 	_set_geometry_visibility(instance, 1.5, near_distance)
+	if lod_type == "tree" or lod_type == "rock":
+		var hit_body := StaticBody3D.new()
+		var hit_shape := CollisionShape3D.new()
+		if lod_type == "tree":
+			var trunk_shape := CylinderShape3D.new()
+			trunk_shape.radius = 0.48
+			trunk_shape.height = 2.8
+			hit_shape.shape = trunk_shape
+			hit_shape.position.y = 1.35
+		else:
+			var rock_shape := SphereShape3D.new()
+			rock_shape.radius = 0.8
+			hit_shape.shape = rock_shape
+			hit_shape.position.y = 0.55
+		hit_body.add_child(hit_shape)
+		instance.add_child(hit_body)
 	add_child(instance)
 	var lod := _make_mobile_lod_proxy(lod_type)
 	lod.transform = instance.transform
