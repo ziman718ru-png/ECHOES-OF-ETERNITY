@@ -85,6 +85,13 @@ var _sun_light: DirectionalLight3D
 var _world_ready := false
 var _motion_smoothing_enabled := false
 var _motion_smoothing_toggle: CheckButton
+var _sway_trees_enabled := true
+var _sway_foliage_enabled := true
+var _sway_grass_enabled := true
+var _sway_nodes: Array[Dictionary] = []
+var _sway_clock := 0.0
+var _task_tutorial_tween: Tween
+var _task_dialog_open := false
 const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
@@ -180,6 +187,9 @@ func _load_user_settings() -> void:
 	var config := ConfigFile.new()
 	if config.load(USER_SETTINGS_PATH) == OK:
 		_motion_smoothing_enabled = bool(config.get_value("graphics", "motion_smoothing", false))
+		_sway_trees_enabled = bool(config.get_value("graphics", "sway_trees", true))
+		_sway_foliage_enabled = bool(config.get_value("graphics", "sway_foliage", true))
+		_sway_grass_enabled = bool(config.get_value("graphics", "sway_grass", true))
 		_camera_sensitivity = float(config.get_value("controls", "camera_sensitivity", 0.0045))
 		_master_volume = float(config.get_value("audio", "master_volume", 0.85))
 		AudioServer.set_bus_volume_db(0, linear_to_db(clampf(_master_volume, 0.0, 1.0)))
@@ -187,6 +197,9 @@ func _load_user_settings() -> void:
 func _save_user_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("graphics", "motion_smoothing", _motion_smoothing_enabled)
+	config.set_value("graphics", "sway_trees", _sway_trees_enabled)
+	config.set_value("graphics", "sway_foliage", _sway_foliage_enabled)
+	config.set_value("graphics", "sway_grass", _sway_grass_enabled)
 	config.set_value("controls", "camera_sensitivity", _camera_sensitivity)
 	config.set_value("audio", "master_volume", _master_volume)
 	var err := config.save(USER_SETTINGS_PATH)
@@ -240,6 +253,21 @@ func _apply_mobile_optimizations() -> void:
 	Engine.physics_ticks_per_second = 30
 	# Compatibility renderer provides frustum culling; explicit distance LOD is used as fallback.
 	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, model: %s, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, model, adapter])
+func _update_world_sway(delta: float) -> void:
+	_sway_clock += delta
+	for entry in _sway_nodes:
+		var node := entry.get("node") as Node3D
+		if not is_instance_valid(node):
+			continue
+		var kind := str(entry.get("kind", "foliage"))
+		var enabled := _sway_trees_enabled if kind == "tree" else _sway_foliage_enabled
+		if not enabled:
+			continue
+		var origin: Vector3 = entry.get("origin", Vector3.ZERO)
+		var phase := float(entry.get("phase", 0.0))
+		var strength := 0.018 if kind == "tree" else 0.055
+		node.rotation = origin + Vector3(sin(_sway_clock * 1.15 + phase) * strength, 0.0, cos(_sway_clock * 0.83 + phase) * strength * 0.65)
+
 func _process(delta: float) -> void:
 	if not started and not _menu_float_nodes.is_empty():
 		_menu_time += delta
@@ -271,6 +299,7 @@ func _process(delta: float) -> void:
 		else:
 			loading_label.text = "Подключение к серверу ресурсов…"
 	if started:
+		_update_world_sway(delta)
 		_update_dynamic_quality(delta)
 		_update_quest_simulation(delta)
 		_update_combat_timers(delta)
@@ -338,6 +367,12 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples = 0
 		_good_samples = 0
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_CTRL and started:
+		if event.pressed:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		elif not event.echo:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
 	if not started:
 		return
 	var screen_width := get_viewport().get_visible_rect().size.x
@@ -822,6 +857,26 @@ func _open_menu_settings() -> void:
 	var graphics := Label.new()
 	graphics.text = "ГРАФИКА · %s · динамическое разрешение" % _quality_profile_name.to_upper()
 	content.add_child(graphics)
+	var trees := CheckButton.new()
+	trees.text = "Покачивание деревьев"
+	trees.button_pressed = _sway_trees_enabled
+	trees.toggled.connect(func(value: bool): _sway_trees_enabled = value; _save_user_settings())
+	content.add_child(trees)
+	var foliage := CheckButton.new()
+	foliage.text = "Покачивание листьев и кустов"
+	foliage.button_pressed = _sway_foliage_enabled
+	foliage.toggled.connect(func(value: bool): _sway_foliage_enabled = value; _save_user_settings())
+	content.add_child(foliage)
+	var grass := CheckButton.new()
+	grass.text = "Покачивание травы"
+	grass.button_pressed = _sway_grass_enabled
+	foliage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(foliage)
+	var grass := CheckButton.new()
+	grass.text = "Покачивание травы"
+	grass.button_pressed = _sway_grass_enabled
+	grass.toggled.connect(func(value: bool): _sway_grass_enabled = value; _save_user_settings())
+	content.add_child(grass)
 	var smooth := CheckButton.new()
 	smooth.text = "Плавная интерполяция движения"
 	smooth.button_pressed = _motion_smoothing_enabled
@@ -851,7 +906,7 @@ func _open_menu_settings() -> void:
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered(Vector2i(500, 380))
+	dialog.popup_centered(Vector2i(500, 520))
 
 func _open_credits() -> void:
 	_play_ui_sound("back")
@@ -1359,6 +1414,9 @@ func _set_cube_telegraph(enemy: Node3D, active: bool) -> void:
 	core.material_override = _material(Color(1.0, 0.26, 0.16) if active else Color(0.24, 0.86, 1.0), true)
 
 func _show_task_tutorial() -> void:
+	if _task_dialog_open or not is_instance_valid(hud_layer):
+		return
+	_task_dialog_open = true
 	var shade := ColorRect.new()
 	shade.color = Color(0, 0, 0, 0.80)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1377,15 +1435,21 @@ func _show_task_tutorial() -> void:
 	button.custom_minimum_size = Vector2(280, 68)
 	button.add_theme_font_size_override("font_size", 22)
 	card.add_child(button)
-	var pulse := create_tween().set_loops()
-	pulse.tween_property(card, "scale", Vector2(1.07, 1.07), 0.55)
-	pulse.tween_property(card, "scale", Vector2.ONE, 0.55)
+	_task_tutorial_tween = create_tween().set_loops()
+	_task_tutorial_tween.tween_property(card, "scale", Vector2(1.035, 1.035), 0.8)
+	_task_tutorial_tween.tween_property(card, "scale", Vector2.ONE, 0.8)
 	button.pressed.connect(func():
+		if is_instance_valid(_task_tutorial_tween):
+			_task_tutorial_tween.kill()
+		_task_dialog_open = false
 		shade.queue_free()
 		_open_first_quest_menu()
 	)
 
 func _open_first_quest_menu() -> void:
+	if _task_dialog_open or not is_instance_valid(hud_layer):
+		return
+	_task_dialog_open = true
 	var shade := ColorRect.new()
 	shade.color = Color(0.01, 0.02, 0.04, 0.88)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1426,8 +1490,17 @@ func _open_first_quest_menu() -> void:
 	accept.custom_minimum_size = Vector2(0, 54)
 	right.add_child(accept)
 	accept.pressed.connect(func():
+		_task_dialog_open = false
 		shade.queue_free()
 		_start_first_quest()
+	)
+	var close_button := Button.new()
+	close_button.text = "ЗАКРЫТЬ"
+	close_button.custom_minimum_size = Vector2(0, 42)
+	right.add_child(close_button)
+	close_button.pressed.connect(func():
+		_task_dialog_open = false
+		shade.queue_free()
 	)
 
 func _start_first_quest() -> void:
@@ -2206,6 +2279,8 @@ func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: St
 		hit_body.add_child(hit_shape)
 		instance.add_child(hit_body)
 	add_child(instance)
+	if lod_type == "tree" or lod_type == "foliage":
+		_sway_nodes.append({"node": instance, "origin": instance.rotation, "phase": float(_sway_nodes.size()) * 1.71, "kind": lod_type})
 	var lod := _make_mobile_lod_proxy(lod_type)
 	lod.transform = instance.transform
 	_set_geometry_visibility(lod, near_distance, visible_distance)
