@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a small, verified subset of Quaternius' CC0 Stylized Nature MegaKit trees."""
+"""Fetch a verified CC0 subset of Quaternius Stylized Nature MegaKit for Android."""
 from __future__ import annotations
 
 import hashlib
@@ -16,7 +16,13 @@ CACHE = Path.home() / ".cache" / "echoes-assets"
 ARCHIVE = CACHE / "stylized_nature_megakitstandard.zip"
 URL = "https://opengameart.org/sites/default/files/stylized_nature_megakitstandard.zip"
 EXPECTED_SHA256 = "298f6732b872e4cf7b30e6e7abf9641c7f6dc6b326df37ac089533ed7e3d58c9"
-USER_AGENT = "ECHOESOfEternity/0.3 (CC0 asset fetch; GitHub Actions)"
+USER_AGENT = "ECHOESOfEternity/0.4 (CC0 asset fetch; GitHub Actions)"
+
+TREE_PATTERN = re.compile(r"(?:CommonTree|Pine|Birch|Oak|Willow|DeadTree)", re.IGNORECASE)
+FOLIAGE_PATTERN = re.compile(
+    r"(?:grass|flower|bush|fern|clover|plant|mushroom|shrub|weed|foliage)",
+    re.IGNORECASE,
+)
 
 
 def sha256(path: Path) -> str:
@@ -57,24 +63,70 @@ def safe_member(name: str) -> PurePosixPath:
     return path
 
 
+def choose_models(names: list[str]) -> tuple[list[str], list[str]]:
+    candidates = sorted(
+        name for name in names
+        if name.startswith("glTF/") and name.lower().endswith(".gltf")
+    )
+
+    preferred_trees = [
+        "CommonTree_1.gltf", "CommonTree_2.gltf",
+        "Pine_1.gltf", "Pine_2.gltf",
+        "CommonTree_3.gltf", "Pine_3.gltf",
+        "CommonTree_4.gltf", "Pine_4.gltf",
+        "CommonTree_5.gltf", "Pine_5.gltf",
+    ]
+    trees: list[str] = []
+    for basename in preferred_trees:
+        match = next((name for name in candidates if name.endswith("/" + basename)), None)
+        if match and match not in trees:
+            trees.append(match)
+    if len(trees) < 2:
+        for name in candidates:
+            if TREE_PATTERN.search(PurePosixPath(name).stem) and name not in trees:
+                trees.append(name)
+            if len(trees) >= 4:
+                break
+    if len(trees) < 2:
+        raise RuntimeError("The verified archive did not contain at least two expected stylized tree models.")
+
+    foliage_candidates = [
+        name for name in candidates
+        if FOLIAGE_PATTERN.search(PurePosixPath(name).stem)
+    ]
+    foliage: list[str] = []
+    # Prefer different types so the forest floor is not filled with one repeated clump.
+    category_patterns = [
+        re.compile(r"grass", re.I),
+        re.compile(r"flower", re.I),
+        re.compile(r"bush", re.I),
+        re.compile(r"fern", re.I),
+        re.compile(r"clover", re.I),
+        re.compile(r"mushroom", re.I),
+        re.compile(r"plant", re.I),
+        re.compile(r"shrub", re.I),
+    ]
+    for pattern in category_patterns:
+        match = next((name for name in foliage_candidates if pattern.search(PurePosixPath(name).stem)), None)
+        if match and match not in foliage:
+            foliage.append(match)
+    for name in foliage_candidates:
+        if name not in foliage:
+            foliage.append(name)
+        if len(foliage) >= 10:
+            break
+    if not foliage:
+        raise RuntimeError("The verified archive contains no glTF grass/plant/flower models.")
+
+    return trees[:8], foliage[:10]
+
+
 def main() -> None:
     fetch_archive()
-    selected: list[str] = []
     with zipfile.ZipFile(ARCHIVE) as archive:
         names = archive.namelist()
-        candidates = [
-            name for name in names
-            if name.startswith("glTF/")
-            and name.lower().endswith(".gltf")
-            and re.search(r"/(?:CommonTree|Pine)_[1-5]\.gltf$", name)
-        ]
-        preferred = ["CommonTree_1.gltf", "CommonTree_2.gltf", "Pine_1.gltf", "Pine_2.gltf"]
-        for basename in preferred:
-            match = next((name for name in candidates if name.endswith("/" + basename)), None)
-            if match:
-                selected.append(match)
-        if len(selected) < 2:
-            raise RuntimeError("The verified archive did not contain the expected low-poly tree models.")
+        selected_trees, selected_foliage = choose_models(names)
+        selected = selected_trees + selected_foliage
 
         required: set[str] = set()
         for model in selected:
@@ -98,7 +150,7 @@ def main() -> None:
                             parts.append(part)
                     dependency = "/".join(parts)
                     if dependency not in names:
-                        raise RuntimeError(f"Missing tree dependency: {dependency}")
+                        raise RuntimeError(f"Missing model dependency: {dependency}")
                     required.add(dependency)
 
         if OUT.exists():
@@ -109,23 +161,35 @@ def main() -> None:
             destination = OUT.joinpath(*relative.parts)
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(archive.read(member))
-        license_member = next((n for n in names if n.endswith("License_Standard.txt")), None)
+        license_member = next((name for name in names if name.endswith("License_Standard.txt")), None)
         if license_member:
             (OUT / "LICENSE_CC0.txt").write_bytes(archive.read(license_member))
 
-    model_paths = ["res://Assets/StylizedTrees/" + name for name in selected]
+    tree_paths = ["res://Assets/StylizedTrees/" + name for name in selected_trees]
+    foliage_paths = ["res://Assets/StylizedTrees/" + name for name in selected_foliage]
+    manifest = {
+        "provider": "Quaternius",
+        "license": "CC0 1.0",
+        "source": "https://quaternius.com/packs/stylizednaturemegakit.html",
+        "trees": tree_paths,
+        "foliage": foliage_paths,
+    }
     (OUT / "tree_manifest.json").write_text(
-        json.dumps({"provider": "Quaternius", "license": "CC0 1.0", "source": "https://quaternius.com/packs/stylizednaturemegakit.html", "trees": model_paths}, indent=2),
+        json.dumps(manifest, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     (OUT / "CREDITS.txt").write_text(
-        "Stylized Nature MegaKit tree models by Quaternius.\n"
+        "Stylized Nature MegaKit models by Quaternius.\n"
+        "Includes selected tree, grass, flower, bush and plant glTF models.\n"
         "License: CC0 1.0 (Standard pack).\n"
         "Source: https://quaternius.com/packs/stylizednaturemegakit.html\n",
         encoding="utf-8",
     )
-    print("Selected low-poly tree models:")
-    for model in model_paths:
+    print(f"Selected {len(tree_paths)} Quaternius tree models:")
+    for model in tree_paths:
+        print(" - " + model)
+    print(f"Selected {len(foliage_paths)} Quaternius ground-cover and plant models:")
+    for model in foliage_paths:
         print(" - " + model)
 
 
