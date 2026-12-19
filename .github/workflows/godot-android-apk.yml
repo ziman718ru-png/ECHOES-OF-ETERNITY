@@ -140,9 +140,13 @@ jobs:
               test -s Assets/PolyHaven/CREDITS.txt
 
               echo "Importing project and checking scripts..."
-              "$GODOT_BIN" --headless --editor --path . --quit
-
               mkdir -p build
+              "$GODOT_BIN" --headless --editor --path . --quit 2>&1 | tee build/script-parse-check.log
+              if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load script" build/script-parse-check.log; then
+                echo "::error::Godot reported a GDScript parse/load error during import."
+                exit 1
+              fi
+
               echo "Building the full 3D world headlessly, including imported tree models..."
               "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-world 2>&1 | tee build/world-smoke-test.log
               grep -F "WORLD_SMOKE_TEST_OK" build/world-smoke-test.log
@@ -150,6 +154,10 @@ jobs:
               echo "Testing player hitbox, camera and dynamic left-side joystick..."
               "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-controls 2>&1 | tee build/gameplay-controls-smoke-test.log
               grep -F "GAMEPLAY_CONTROLS_SMOKE_TEST_OK" build/gameplay-controls-smoke-test.log
+
+              echo "Testing first quest and enemy spawn..."
+              "$GODOT_BIN" --headless --path . --quit-after 600 -- --smoke-quest 2>&1 | tee build/first-quest-smoke-test.log
+              grep -F "FIRST_QUEST_SMOKE_TEST_OK" build/first-quest-smoke-test.log
 
               echo "Building and checking the animated main menu..."
               "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
