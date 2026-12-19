@@ -1187,6 +1187,7 @@ void fragment() {
 	var dirt_shader := Shader.new()
 	dirt_shader.code = """
 shader_type spatial;
+render_mode unshaded;
 void fragment(){
  float grain=fract(sin(dot(floor(UV*vec2(34.0,190.0)),vec2(12.9898,78.233)))*43758.5453);
  ALBEDO=mix(vec3(0.27,0.20,0.14),vec3(0.42,0.31,0.20),grain*0.75);
@@ -1222,6 +1223,8 @@ func _add_grass_detail() -> void:
 	var grass_material := StandardMaterial3D.new()
 	grass_material.albedo_color = Color(0.23,0.38,0.19)
 	grass_material.roughness = 1.0
+	grass_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 612903
 	var count := 620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750)
