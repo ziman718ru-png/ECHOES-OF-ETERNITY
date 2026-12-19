@@ -38,7 +38,7 @@ var _menu_spin_speeds: Array[float] = []
 var _menu_light: DirectionalLight3D
 var _menu_button_tweens: Dictionary = {}
 
-# Tutorial, player vitality and non-weapon rune-combat state.
+# Tutorial, player vitality and unarmed combo-combat state.
 const PLAYER_MAX_HP := 200
 const ENEMY_MAX_HP := 120
 var tutorial_elapsed := 0.0
@@ -1394,7 +1394,7 @@ func _open_first_quest_menu() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	right.add_child(title)
 	var description := Label.new()
-	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы пробудить руническую перчатку.\n\nНаграда: Мастерство комбо — усиленный импульс и бесконечная энергия."
+	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы освоить цепочку безоружных ударов.\n\nНаграда: мастерство комбо — более сильный завершающий удар."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(description)
 	var accept := Button.new()
