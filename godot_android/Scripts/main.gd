@@ -141,6 +141,30 @@ func _ready() -> void:
 			push_error("COMBAT_COMBO_SMOKE_TEST_FAILED")
 		get_tree().quit()
 		return
+	if "--smoke-death" in OS.get_cmdline_user_args():
+		var death_test_nodes: Array[Node3D] = []
+		for i in range(3):
+			var dummy := Node3D.new()
+			dummy.name = "DeathSmokeDummy_%d" % i
+			dummy.position = Vector3(float(i) * 2.0, 1.5, 0.0)
+			add_child(dummy)
+			death_test_nodes.append(dummy)
+			_play_cube_death(dummy, i)
+		await get_tree().create_timer(1.35).timeout
+		await get_tree().process_frame
+		var all_removed := true
+		for dummy in death_test_nodes:
+			if is_instance_valid(dummy):
+				all_removed = false
+		for i in range(3):
+			if is_instance_valid(get_node_or_null("CubeDeathEffect_%d" % i)):
+				all_removed = false
+		if all_removed:
+			print("UNIQUE_DEATH_SMOKE_TEST_OK")
+		else:
+			push_error("UNIQUE_DEATH_SMOKE_TEST_FAILED")
+		get_tree().quit()
+		return
 	if "--smoke-menu" in OS.get_cmdline_user_args():
 		_build_menu()
 		await get_tree().process_frame
@@ -1540,78 +1564,115 @@ func _play_combo_animation(stage: int) -> void:
 	_play_ui_sound("confirm")
 
 func _play_cube_death(enemy: Node3D, enemy_index: int) -> void:
-	if not is_instance_valid(enemy):
+	if not is_instance_valid(enemy) or bool(enemy.get_meta("death_started", false)):
 		return
+	enemy.set_meta("death_started", true)
 	var origin := enemy.global_position
-	var palette := [
+	var palettes := [
 		Color(0.20, 0.88, 1.0),
-		Color(0.55, 0.42, 1.0),
-		Color(1.0, 0.58, 0.25)
+		Color(0.58, 0.39, 1.0),
+		Color(1.0, 0.53, 0.22)
 	]
-	var accent: Color = palette[enemy_index % palette.size()]
+	var accent: Color = palettes[enemy_index % palettes.size()]
+	var pattern := enemy_index % 3
 	var debris := Node3D.new()
 	debris.name = "CubeDeathEffect_%d" % enemy_index
 	debris.global_position = origin
 	add_child(debris)
-	# A different stylized breakup for each cube: collapse, radial fracture, or rising dissolve.
-	for piece_index in range(9):
+
+	# A readable impact ring anchors the effect without using expensive real-time particles.
+	var ring_node := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.48
+	ring_mesh.outer_radius = 0.55
+	ring_node.mesh = ring_mesh
+	ring_node.rotation.x = PI / 2.0
+	ring_node.position.y = -0.48
+	var ring_material := _material(Color(accent.r, accent.g, accent.b, 0.82), true)
+	ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_node.material_override = ring_material
+	debris.add_child(ring_node)
+	var ring_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	ring_tween.tween_property(ring_node, "scale", Vector3.ONE * 2.15, 0.58)
+	ring_tween.parallel().tween_property(ring_material, "albedo_color", Color(accent.r, accent.g, accent.b, 0.0), 0.58)
+
+	# Twelve individually animated fragments create three distinct, deterministic death styles.
+	for piece_index in range(12):
+		var angle := TAU * float(piece_index) / 12.0 + float(enemy_index) * 0.61
+		var width := 0.11 + float((piece_index * 5 + enemy_index) % 5) * 0.035
 		var shard := MeshInstance3D.new()
 		var shard_mesh := BoxMesh.new()
-		var width := 0.13 + float((piece_index * 3 + enemy_index) % 4) * 0.045
-		shard_mesh.size = Vector3(width, width * (0.8 + float(piece_index % 3) * 0.25), width)
+		shard_mesh.size = Vector3(width, width * (0.75 + float(piece_index % 4) * 0.18), width)
 		shard.mesh = shard_mesh
-		shard.material_override = _material(accent.lerp(Color(0.70, 0.94, 1.0), float(piece_index % 3) * 0.20), true)
-		var angle := TAU * float(piece_index) / 9.0 + float(enemy_index) * 0.47
-		shard.position = Vector3(cos(angle) * 0.24, float(piece_index % 3) * 0.16 - 0.16, sin(angle) * 0.24)
+		shard.material_override = _material(accent.lerp(Color(0.78, 0.96, 1.0), float(piece_index % 4) * 0.16), true)
+		shard.position = Vector3(cos(angle) * 0.25, float(piece_index % 3) * 0.13 - 0.12, sin(angle) * 0.25)
 		debris.add_child(shard)
-		var destination := Vector3(cos(angle) * (0.65 + float(enemy_index % 2) * 0.2), -0.75 + float(piece_index % 4) * 0.17, sin(angle) * (0.65 + float(enemy_index % 2) * 0.2))
-		var shard_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		if enemy_index % 3 == 0:
-			shard_tween.tween_property(shard, "position", shard.position * 0.18, 0.18)
-			shard_tween.tween_property(shard, "scale", Vector3.ZERO, 0.30)
-		elif enemy_index % 3 == 1:
-			shard_tween.tween_property(shard, "position", destination, 0.42)
-			shard_tween.parallel().tween_property(shard, "rotation", Vector3(angle, angle * 1.7, -angle), 0.42)
-			shard_tween.tween_property(shard, "scale", Vector3.ZERO, 0.22)
+
+		var destination := Vector3.ZERO
+		var duration := 0.48
+		if pattern == 0:
+			# Implosion: fragments fold toward the core before vanishing.
+			destination = Vector3(cos(angle) * 0.10, -0.10 + float(piece_index % 3) * 0.06, sin(angle) * 0.10)
+			duration = 0.30
+		elif pattern == 1:
+			# Fracture: shards burst outward, spin, then fall.
+			destination = Vector3(cos(angle) * (0.85 + float(piece_index % 3) * 0.16), -0.65 + float(piece_index % 4) * 0.28, sin(angle) * (0.85 + float(piece_index % 3) * 0.16))
+			duration = 0.52
 		else:
-			shard_tween.tween_property(shard, "position", Vector3(cos(angle) * 0.35, 1.0 + float(piece_index % 4) * 0.20, sin(angle) * 0.35), 0.50)
-			shard_tween.parallel().tween_property(shard, "scale", Vector3.ZERO, 0.50)
-		# Small glowing motes make the breakup readable without heavy particle simulation.
+			# Ascension: fragments spiral upward like energy being pulled away.
+			destination = Vector3(cos(angle + 1.1) * 0.48, 1.05 + float(piece_index % 4) * 0.19, sin(angle + 1.1) * 0.48)
+			duration = 0.62
+
+		var shard_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		shard_tween.tween_property(shard, "position", destination, duration)
+		shard_tween.parallel().tween_property(shard, "rotation", Vector3(angle * 1.7, angle * 2.2, -angle * 1.4), duration)
+		shard_tween.tween_property(shard, "scale", Vector3.ZERO, 0.18)
+
+		# A smaller light mote trails each fragment and fades out.
 		var mote := MeshInstance3D.new()
 		var mote_mesh := SphereMesh.new()
-		mote_mesh.radius = 0.045
-		mote_mesh.height = 0.09
+		mote_mesh.radius = 0.035
+		mote_mesh.height = 0.07
 		mote.mesh = mote_mesh
-		mote.material_override = _material(Color(0.72, 0.96, 1.0), true)
+		mote.material_override = _material(Color(0.78, 0.97, 1.0), true)
 		mote.position = shard.position
 		debris.add_child(mote)
 		var mote_tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-		mote_tween.tween_property(mote, "position", Vector3(cos(angle) * 0.9, 0.6 + float(piece_index % 3) * 0.22, sin(angle) * 0.9), 0.48)
-		mote_tween.parallel().tween_property(mote, "scale", Vector3.ZERO, 0.48)
+		mote_tween.tween_property(mote, "position", destination * 0.82 + Vector3(0.0, 0.18, 0.0), duration)
+		mote_tween.parallel().tween_property(mote, "scale", Vector3.ZERO, duration)
 		mote_tween.tween_callback(mote.queue_free)
+
+	# Each enemy body has its own silhouette motion before it is removed.
 	var body_tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-	if enemy_index % 3 == 0:
-		body_tween.tween_property(enemy, "scale", Vector3(1.18, 0.08, 1.18), 0.20)
-	elif enemy_index % 3 == 1:
-		body_tween.tween_property(enemy, "rotation", Vector3(0.8, 0.0, 0.7), 0.22)
-		body_tween.parallel().tween_property(enemy, "position:y", origin.y - 0.55, 0.22)
+	if pattern == 0:
+		body_tween.tween_property(enemy, "scale", Vector3(0.82, 0.06, 0.82), 0.27)
+		body_tween.parallel().tween_property(enemy, "rotation:y", enemy.rotation.y + TAU * 0.45, 0.27)
+	elif pattern == 1:
+		body_tween.tween_property(enemy, "rotation", enemy.rotation + Vector3(0.85, 0.0, 0.72), 0.34)
+		body_tween.parallel().tween_property(enemy, "position:y", origin.y - 0.62, 0.34)
+		body_tween.tween_property(enemy, "scale", Vector3(0.18, 0.18, 0.18), 0.22)
 	else:
-		body_tween.tween_property(enemy, "position:y", origin.y + 0.9, 0.30)
-		body_tween.parallel().tween_property(enemy, "scale", Vector3(0.25, 0.25, 0.25), 0.30)
+		body_tween.tween_property(enemy, "position:y", origin.y + 1.35, 0.46)
+		body_tween.parallel().tween_property(enemy, "rotation:y", enemy.rotation.y + TAU * 0.8, 0.46)
+		body_tween.parallel().tween_property(enemy, "scale", Vector3(0.12, 0.12, 0.12), 0.46)
 	body_tween.tween_callback(enemy.queue_free)
+
 	var cleanup := create_tween()
-	cleanup.tween_interval(0.85)
+	cleanup.tween_interval(1.15)
 	cleanup.tween_callback(debris.queue_free)
+
 
 func _apply_enemy_damage(index: int, damage: int) -> void:
 	if index < 0 or index >= enemies.size():
 		return
 	var data: Dictionary = enemies[index]
 	var enemy := data.get("node") as Node3D
-	if not is_instance_valid(enemy):
+	if not is_instance_valid(enemy) or bool(data.get("dying", false)) or int(data.get("hp", 0)) <= 0:
 		return
 	var remaining_hp := maxi(0, int(data.get("hp", ENEMY_MAX_HP)) - damage)
 	data["hp"] = remaining_hp
+	if remaining_hp <= 0:
+		data["dying"] = true
 	enemies[index] = data
 	var core := enemy.get_node_or_null("Core") as MeshInstance3D
 	if core != null:
