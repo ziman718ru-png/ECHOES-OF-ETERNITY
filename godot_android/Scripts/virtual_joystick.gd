@@ -15,7 +15,7 @@ func _ready() -> void:
 
 func _on_resized() -> void:
 	if _touch_index == -1 and not _mouse_active:
-		_base_position = Vector2(minf(118.0,size.x*0.45),size.y-minf(118.0,size.y*0.3))
+		_base_position = Vector2(minf(96.0,size.x*0.34),size.y-minf(96.0,size.y*0.27))
 		_knob_position = _base_position
 	queue_redraw()
 
@@ -44,7 +44,7 @@ func _input(event: InputEvent) -> void:
 
 func _update_from_screen(screen_position: Vector2) -> void:
 	var local_position := screen_position-global_position
-	var radius := minf(size.x,size.y)*0.20
+	var radius := minf(size.x,size.y)*0.14
 	var offset := local_position-_base_position
 	if offset.length()>radius:
 		offset=offset.normalized()*radius
