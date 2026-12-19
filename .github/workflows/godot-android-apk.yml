@@ -72,6 +72,21 @@ jobs:
           echo "Downloaded licensed Poly Haven assets:"
           cat Assets/PolyHaven/asset_manifest.json
 
+      - name: Cache verified CC0 stylized tree archive
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/echoes-assets
+          key: quaternius-stylized-nature-standard-298f6732b872e4cf
+
+      - name: Download optimized CC0 stylized trees
+        working-directory: godot_android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python Tools/download_stylized_trees.py
+          test -s Assets/StylizedTrees/tree_manifest.json
+          cat Assets/StylizedTrees/tree_manifest.json
+
       - name: Import, run-check and export APK
         shell: bash
         run: |
