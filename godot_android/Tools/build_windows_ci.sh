@@ -30,7 +30,7 @@ docker run --rm \
     grep -F "STYLIZED_ASSETS_READY" build/windows/world.log
     grep -F "WORLD_SMOKE_TEST_OK" build/windows/world.log
 
-    echo "Checking PC controls, imported hand, journal and automatic rewards..."
+    echo "Checking PC controls, quest journal and automatic rewards..."
     "$GODOT" --headless --path . --quit-after 1200 -- --force-pc --smoke-pc 2>&1 | tee build/windows/pc-features.log
     grep -F "WINDOWS_PC_FEATURES_SMOKE_TEST_OK" build/windows/pc-features.log
     grep -F "QUEST_REWARD_AUTO_GRANT_OK" build/windows/pc-features.log
@@ -48,12 +48,12 @@ docker run --rm \
     test -s "build/windows/ECHOES_CONTENT.pck"
 
     printf "%s\n" \
-      "ECHOES OF ETERNITY — Windows PC" \
+      "ECHOES OF ETERNITY — Windows PC — BUILD 0.3.0" \
       "" \
       "Run ECHOES OF ETERNITY.exe and keep ECHOES_CONTENT.pck beside it." \
       "" \
       "WASD: move | Mouse: look | Hold CTRL: release cursor / release CTRL: recapture" \
-      "Left mouse or F: attack | SPACE: dash | P: pause | F1: settings | ESC: toggle cursor" \
+      "Left mouse or F: pulse | SPACE: dash | J: quest journal | P: pause | F1: settings" \
       "" \
       "Independent animation options: trees, leaves and bushes, grass." \
       > build/windows/README.txt
