@@ -38,16 +38,37 @@ var _menu_spin_speeds: Array[float] = []
 var _menu_light: DirectionalLight3D
 var _menu_button_tweens: Dictionary = {}
 
-# Tutorial and first quest state.
+# Tutorial, player vitality and non-weapon rune-combat state.
+const PLAYER_MAX_HP := 200
+const ENEMY_MAX_HP := 120
 var tutorial_elapsed := 0.0
 var tutorial_seen := false
 var quest_started := false
 var quest_completed := false
-var player_hp := 200
-var player_weapon := "Сломанный меч"
+var player_hp := PLAYER_MAX_HP
+var player_relic := "Руническая перчатка"
 var player_damage := 25
 var enemies: Array[Dictionary] = []
 var attack_button: Button
+var dodge_button: Button
+var health_bar: ProgressBar
+var health_value_label: Label
+var quest_status_label: Label
+var combo_status_label: Label
+var combat_message_label: Label
+var _combat_message_timer := 0.0
+var combo_stage := 0
+var combo_window_timer := 0.0
+var attack_cooldown := 0.0
+var dodge_cooldown := 0.0
+var dodge_time := 0.0
+var player_invulnerability := 0.0
+var dodge_direction := Vector3.ZERO
+var _rune_focus: Node3D
+var _rune_focus_home := Vector3(0.53, -0.46, -0.94)
+var _pulse_ring: MeshInstance3D
+var _attack_tween: Tween
+var _camera_home_position := Vector3(0.0, 1.62, 0.0)
 
 # Adaptive mobile quality controller.
 var _quality_timer := 0.0
@@ -103,6 +124,22 @@ func _ready() -> void:
 			print("FIRST_QUEST_SMOKE_TEST_OK")
 		else:
 			push_error("FIRST_QUEST_SMOKE_TEST_FAILED")
+		get_tree().quit()
+		return
+
+	if "--smoke-combat" in OS.get_cmdline_user_args():
+		await _build_world()
+		_build_hud()
+		started = true
+		_start_first_quest()
+		for hit_index in range(16):
+			attack_cooldown = 0.0
+			_player_attack()
+		var valid_combat := quest_completed and enemies.size() == 3 and player_damage == 32 and player_hp == PLAYER_MAX_HP
+		if valid_combat:
+			print("COMBAT_COMBO_SMOKE_TEST_OK")
+		else:
+			push_error("COMBAT_COMBO_SMOKE_TEST_FAILED")
 		get_tree().quit()
 		return
 	if "--smoke-menu" in OS.get_cmdline_user_args():
@@ -213,6 +250,7 @@ func _process(delta: float) -> void:
 	if started:
 		_update_dynamic_quality(delta)
 		_update_quest_simulation(delta)
+		_update_combat_timers(delta)
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _physics_process(delta: float) -> void:
@@ -230,8 +268,13 @@ func _physics_process(delta: float) -> void:
 	if direction.length() > 1.0:
 		direction = direction.normalized()
 	var body := player as CharacterBody3D
-	body.velocity.x = direction.x * 4.5 * minf(stick.length(), 1.0)
-	body.velocity.z = direction.z * 4.5 * minf(stick.length(), 1.0)
+	if dodge_time > 0.0:
+		body.velocity.x = dodge_direction.x * 10.5
+		body.velocity.z = dodge_direction.z * 10.5
+		dodge_time = maxf(0.0, dodge_time - delta)
+	else:
+		body.velocity.x = direction.x * 4.5 * minf(stick.length(), 1.0)
+		body.velocity.z = direction.z * 4.5 * minf(stick.length(), 1.0)
 	if not body.is_on_floor():
 		body.velocity.y -= 18.0 * delta
 	else:
@@ -274,17 +317,19 @@ func _update_dynamic_quality(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not started:
 		return
+	var screen_width := get_viewport().get_visible_rect().size.x
+	var camera_zone_left := screen_width * 0.5
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.x >= get_viewport().get_visible_rect().size.x * 0.5 and _camera_touch_index == -1:
+		if event.pressed and event.position.x >= camera_zone_left and _camera_touch_index == -1:
 			_camera_touch_index = event.index
 		elif not event.pressed and event.index == _camera_touch_index:
 			_camera_touch_index = -1
 	elif event is InputEventScreenDrag and event.index == _camera_touch_index:
 		yaw -= event.relative.x * _camera_sensitivity
-		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-72.0), deg_to_rad(72.0))
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
+	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.x >= camera_zone_left:
 		yaw -= event.relative.x * _camera_sensitivity
-		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-72.0), deg_to_rad(72.0))
+		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
 
 func _build_menu() -> void:
 	_build_menu_diorama()
@@ -1007,6 +1052,8 @@ func _build_world() -> void:
 	camera.far = 44.0 if _quality_profile_name == "performance" else (50.0 if _quality_profile_name == "balanced" else 58.0)
 	camera.current = true
 	body.add_child(camera)
+	_camera_home_position = camera.position
+	_create_rune_focus()
 
 func _add_box(label: String, pos: Vector3, size: Vector3, color: Color) -> void:
 	var mesh_node := MeshInstance3D.new()
@@ -1155,37 +1202,147 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 	return mat
 
 
+func _create_rune_focus() -> void:
+	_rune_focus = Node3D.new()
+	_rune_focus.name = "RuneFocus"
+	_rune_focus.position = _rune_focus_home
+	camera.add_child(_rune_focus)
+	var glove := MeshInstance3D.new()
+	var glove_mesh := CapsuleMesh.new()
+	glove_mesh.radius = 0.18
+	glove_mesh.height = 0.48
+	glove.mesh = glove_mesh
+	glove.rotation_degrees.z = -18.0
+	glove.material_override = _material(Color(0.12, 0.10, 0.22))
+	_rune_focus.add_child(glove)
+	var core := MeshInstance3D.new()
+	var core_mesh := SphereMesh.new()
+	core_mesh.radius = 0.135
+	core_mesh.height = 0.27
+	core.mesh = core_mesh
+	core.position = Vector3(0.0, 0.17, -0.02)
+	core.material_override = _material(Color(0.24, 0.82, 1.0), true)
+	_rune_focus.add_child(core)
+	var ring := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.16
+	ring_mesh.outer_radius = 0.205
+	ring.mesh = ring_mesh
+	ring.position = Vector3(0.0, 0.17, -0.02)
+	ring.rotation.x = PI / 2.0
+	ring.material_override = _material(Color(0.68, 0.52, 1.0), true)
+	_rune_focus.add_child(ring)
+	for i in range(3):
+		var shard := MeshInstance3D.new()
+		var shard_mesh := BoxMesh.new()
+		shard_mesh.size = Vector3(0.055, 0.20, 0.055)
+		shard.mesh = shard_mesh
+		var angle := TAU * float(i) / 3.0
+		shard.position = Vector3(cos(angle) * 0.27, 0.16, sin(angle) * 0.13)
+		shard.rotation.z = angle
+		shard.material_override = _material(Color(0.44, 0.72, 1.0), true)
+		_rune_focus.add_child(shard)
+	var pulse := MeshInstance3D.new()
+	var pulse_mesh := TorusMesh.new()
+	pulse_mesh.inner_radius = 0.42
+	pulse_mesh.outer_radius = 0.50
+	pulse.mesh = pulse_mesh
+	pulse.position = Vector3(0.0, 0.0, -1.25)
+	pulse.rotation.x = PI / 2.0
+	pulse.visible = false
+	pulse.material_override = _material(Color(0.30, 0.80, 1.0), true)
+	camera.add_child(pulse)
+	_pulse_ring = pulse
+
+func _update_combat_timers(delta: float) -> void:
+	attack_cooldown = maxf(0.0, attack_cooldown - delta)
+	combo_window_timer = maxf(0.0, combo_window_timer - delta)
+	if combo_window_timer <= 0.0:
+		combo_stage = 0
+	dodge_cooldown = maxf(0.0, dodge_cooldown - delta)
+	player_invulnerability = maxf(0.0, player_invulnerability - delta)
+	_combat_message_timer = maxf(0.0, _combat_message_timer - delta)
+	if _combat_message_timer <= 0.0 and is_instance_valid(combat_message_label):
+		combat_message_label.visible = false
+	if is_instance_valid(combo_status_label):
+		combo_status_label.text = "КОМБО  ×%d" % maxi(combo_stage, 1) if combo_window_timer > 0.0 else "КОМБО"
+	if is_instance_valid(dodge_button):
+		dodge_button.disabled = dodge_cooldown > 0.0
+		dodge_button.text = "РЫВОК  %.1f" % dodge_cooldown if dodge_cooldown > 0.0 else "РЫВОК"
+
 func _update_quest_simulation(delta: float) -> void:
 	if not tutorial_seen:
 		tutorial_elapsed += delta
 		if tutorial_elapsed >= 5.0:
 			tutorial_seen = true
 			_show_task_tutorial()
-	for data in enemies:
-		var enemy: Node3D = data.get("node")
-		if not is_instance_valid(enemy) or int(data.get("hp", 0)) <= 0:
-			continue
-		var phase := float(data.get("phase", 0.0)) + delta
-		if bool(data.get("flying", true)):
-			enemy.position.y = 0.8 + 1.25 * (1.0 - cos(minf(phase / 0.8, 1.0) * PI)) + sin(phase * 2.0) * 0.08
-			enemy.rotation.y += delta * 0.45
-			if phase >= 10.0:
+	if quest_started and not quest_completed:
+		for i in range(enemies.size()):
+			var data: Dictionary = enemies[i]
+			var enemy := data.get("node") as Node3D
+			if not is_instance_valid(enemy) or int(data.get("hp", 0)) <= 0:
+				continue
+			var phase := float(data.get("phase", 0.0)) + delta
+			var flying := bool(data.get("flying", true))
+			if flying:
+				enemy.position.y = 1.65 + sin(phase * 2.6 + float(i)) * 0.14
+				enemy.rotation.y += delta * (0.75 + float(i) * 0.08)
+				var to_player := player.global_position - enemy.global_position
+				to_player.y = 0.0
+				if to_player.length() > 2.5:
+					enemy.global_position += to_player.normalized() * 0.48 * delta
+				var windup := float(data.get("windup", 0.0))
+				if windup > 0.0:
+					windup = maxf(0.0, windup - delta)
+					data["windup"] = windup
+					if windup <= 0.0:
+						_enemy_pulse_attack(enemy)
+						data["attack_cooldown"] = 2.0 + float(i) * 0.28
+				else:
+					var attack_timer := float(data.get("attack_cooldown", 1.5)) - delta
+					data["attack_cooldown"] = attack_timer
+					if attack_timer <= 0.0:
+						data["windup"] = 0.52
+						_set_cube_telegraph(enemy, true)
+			else:
+				enemy.position.y = lerpf(enemy.position.y, 0.50, minf(1.0, delta * 8.0))
+				var rest_timer := float(data.get("attack_cooldown", 0.0)) - delta
+				data["attack_cooldown"] = rest_timer
+				if phase >= 5.0:
+					flying = true
+					phase = 0.0
+					data["flying"] = true
+					data["attack_cooldown"] = 0.8 + float(i) * 0.35
+					_set_cube_sleeping(enemy, false)
+					var lift := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+					lift.tween_property(enemy, "position:y", 1.65, 0.82)
+			if flying and phase >= 10.0:
+				flying = false
+				phase = 0.0
 				data["flying"] = false
-				phase = 0.0
-				enemy.position.y = 0.48
+				data["windup"] = 0.0
 				_set_cube_sleeping(enemy, true)
-		else:
-			enemy.position.y = 0.48
-			if phase >= 5.0:
-				data["flying"] = true
-				phase = 0.0
-				_set_cube_sleeping(enemy, false)
-				var lift := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-				lift.tween_property(enemy, "position:y", 2.15, 0.85)
-		data["phase"] = phase
-	if is_instance_valid(info_label):
-		info_label.text = "♥ %d   ⚔ %s · %d" % [player_hp, player_weapon, player_damage]
-		info_label.visible = true
+				var land := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+				land.tween_property(enemy, "position:y", 0.50, 0.42)
+			data["phase"] = phase
+			data["flying"] = flying
+			enemies[i] = data
+	_refresh_combat_ui()
+
+func _enemy_pulse_attack(enemy: Node3D) -> void:
+	_set_cube_telegraph(enemy, false)
+	if not is_instance_valid(player):
+		return
+	var distance := enemy.global_position.distance_to(player.global_position)
+	if distance <= 4.7:
+		_apply_player_damage(8)
+		_show_message("Волна куба: −8 HP")
+
+func _set_cube_telegraph(enemy: Node3D, active: bool) -> void:
+	var core := enemy.get_node_or_null("Core") as MeshInstance3D
+	if core == null:
+		return
+	core.material_override = _material(Color(1.0, 0.26, 0.16) if active else Color(0.24, 0.86, 1.0), true)
 
 func _show_task_tutorial() -> void:
 	var shade := ColorRect.new()
@@ -1247,7 +1404,7 @@ func _open_first_quest_menu() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	right.add_child(title)
 	var description := Label.new()
-	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы получить настоящий меч.\n\nНаграда: Стальной меч — бесконечная прочность."
+	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы пробудить руническую перчатку.\n\nНаграда: Сердце рун — усиленный импульс и бесконечная энергия."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(description)
 	var accept := Button.new()
@@ -1263,79 +1420,259 @@ func _start_first_quest() -> void:
 	if quest_started:
 		return
 	quest_started = true
-	player_weapon = "Сломанный меч"
+	player_relic = "Руническая перчатка"
 	player_damage = 25
+	combo_stage = 0
+	combo_window_timer = 0.0
 	for i in range(3):
 		var enemy := _make_quest_cube(i)
-		enemies.append({"node": enemy, "hp": 120, "phase": float(i) * 0.7, "flying": true})
-	_show_message("Задание принято! Победи 3 кубов. Удар наносит 25 урона.")
+		enemies.append({
+			"node": enemy,
+			"hp": ENEMY_MAX_HP,
+			"phase": 0.0,
+			"flying": true,
+			"attack_cooldown": 1.1 + float(i) * 0.48,
+			"windup": 0.0
+		})
+	_show_message("Задание принято! Кубы уязвимы во время полёта и отдыха.")
+	_refresh_combat_ui()
 
 func _make_quest_cube(index: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "AwakenedCube_%d" % index
-	root.position = Vector3(float(index - 1) * 3.0, 0.8, -5.5 - float(index % 2) * 1.5)
+	var lateral := float(index - 1) * 1.55
+	root.global_position = player.global_position + Vector3(lateral, 1.55, -3.35)
 	var body := MeshInstance3D.new()
+	body.name = "CubeBody"
 	var cube := BoxMesh.new()
-	cube.size = Vector3(1.05, 1.05, 1.05)
+	cube.size = Vector3(1.12, 1.12, 1.12)
 	body.mesh = cube
-	body.material_override = _material(Color(0.20, 0.68, 0.82), true)
+	body.material_override = _material(Color(0.13, 0.45, 0.60))
 	root.add_child(body)
+	var core := MeshInstance3D.new()
+	core.name = "Core"
+	var core_mesh := SphereMesh.new()
+	core_mesh.radius = 0.28
+	core_mesh.height = 0.56
+	core.mesh = core_mesh
+	core.position = Vector3(0.0, 0.02, -0.58)
+	core.material_override = _material(Color(0.24, 0.86, 1.0), true)
+	root.add_child(core)
 	for side in [-1.0, 1.0]:
 		var eye := MeshInstance3D.new()
 		var orb := SphereMesh.new()
-		orb.radius = 0.10
-		orb.height = 0.20
+		orb.radius = 0.085
+		orb.height = 0.17
 		eye.mesh = orb
-		eye.position = Vector3(side * 0.23, 0.12, -0.53)
-		eye.material_override = _material(Color(1.0, 0.22, 0.13), true)
+		eye.position = Vector3(side * 0.23, 0.16, -0.58)
+		eye.material_override = _material(Color(1.0, 0.38, 0.23), true)
 		root.add_child(eye)
+	for i in range(4):
+		var plate := MeshInstance3D.new()
+		var plate_mesh := BoxMesh.new()
+		plate_mesh.size = Vector3(0.22, 0.22, 0.22)
+		plate.mesh = plate_mesh
+		var angle := TAU * float(i) / 4.0
+		plate.position = Vector3(cos(angle) * 0.74, sin(angle) * 0.55, 0.0)
+		plate.rotation.z = angle
+		plate.material_override = _material(Color(0.36, 0.65, 0.82), true)
+		root.add_child(plate)
 	var ring_node := MeshInstance3D.new()
 	var ring := TorusMesh.new()
-	ring.inner_radius = 0.48
-	ring.outer_radius = 0.55
+	ring.inner_radius = 0.58
+	ring.outer_radius = 0.64
 	ring_node.mesh = ring
 	ring_node.rotation.x = PI / 2.0
-	ring_node.position.y = -0.65
-	ring_node.material_override = _material(Color(0.20, 0.85, 1.0), true)
+	ring_node.position.y = -0.78
+	ring_node.material_override = _material(Color(0.26, 0.86, 1.0), true)
 	root.add_child(ring_node)
 	add_child(root)
 	return root
 
 func _set_cube_sleeping(enemy: Node3D, sleeping: bool) -> void:
+	var body := enemy.get_node_or_null("CubeBody") as MeshInstance3D
+	var core := enemy.get_node_or_null("Core") as MeshInstance3D
+	if body != null:
+		body.material_override = _material(Color(0.24, 0.27, 0.32) if sleeping else Color(0.13, 0.45, 0.60))
+	if core != null:
+		core.material_override = _material(Color(0.35, 0.39, 0.44) if sleeping else Color(0.24, 0.86, 1.0), not sleeping)
 	for child in enemy.get_children():
-		if child is MeshInstance3D and child.mesh is BoxMesh:
-			child.material_override = _material(Color(0.25, 0.27, 0.30) if sleeping else Color(0.20, 0.68, 0.82), not sleeping)
+		if child is MeshInstance3D and child.name == "RuneOrbit":
+			child.visible = not sleeping
 
-func _player_attack() -> void:
-	if not quest_started or quest_completed:
-		return
-	for data in enemies:
-		var enemy: Node3D = data.get("node")
+func _find_combo_target() -> int:
+	if not is_instance_valid(player):
+		return -1
+	var forward := -player.global_transform.basis.z
+	var best_index := -1
+	var best_distance := 4.75
+	for i in range(enemies.size()):
+		var data: Dictionary = enemies[i]
+		var enemy := data.get("node") as Node3D
 		if int(data.get("hp", 0)) <= 0 or not is_instance_valid(enemy):
 			continue
-		if player.global_position.distance_to(enemy.global_position) <= 5.0:
-			data["hp"] = int(data["hp"]) - player_damage
-			var hit := create_tween()
-			hit.tween_property(enemy, "scale", Vector3(1.16, 0.84, 1.16), 0.08)
-			hit.tween_property(enemy, "scale", Vector3.ONE, 0.12)
-			if int(data["hp"]) <= 0:
-				enemy.queue_free()
-			var remaining := 0
-			for check in enemies:
-				if int(check.get("hp", 0)) > 0:
-					remaining += 1
-			if remaining == 0:
-				_complete_first_quest()
-			return
-	_show_message("Подойди ближе к кубу, чтобы ударить.")
+		var offset := enemy.global_position - player.global_position
+		offset.y = 0.0
+		var distance := offset.length()
+		if distance <= best_distance and distance > 0.05 and forward.dot(offset.normalized()) > 0.34:
+			best_distance = distance
+			best_index = i
+	return best_index
+
+func _player_attack() -> void:
+	if not quest_started or quest_completed or attack_cooldown > 0.0:
+		return
+	combo_stage = mini(combo_stage + 1, 3) if combo_window_timer > 0.0 else 1
+	combo_window_timer = 0.88
+	attack_cooldown = 0.26
+	var combo_damage := [player_damage, int(float(player_damage) * 1.28), int(float(player_damage) * 1.72)]
+	var damage := int(combo_damage[combo_stage - 1])
+	_play_combo_animation(combo_stage)
+	if is_instance_valid(combo_status_label):
+		combo_status_label.text = "КОМБО  ×%d  ·  %d" % [combo_stage, damage]
+	var target_index := _find_combo_target()
+	if target_index < 0:
+		_show_message("Подойди ближе и наведи взгляд на куб.")
+		return
+	_apply_enemy_damage(target_index, damage)
+
+func _play_combo_animation(stage: int) -> void:
+	if is_instance_valid(_rune_focus):
+		if _attack_tween != null and _attack_tween.is_running():
+			_attack_tween.kill()
+		_attack_tween = create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		var side := -0.16 if stage == 1 else (0.16 if stage == 2 else 0.0)
+		_attack_tween.tween_property(_rune_focus, "position", _rune_focus_home + Vector3(side, 0.10, -0.28), 0.075)
+		_attack_tween.parallel().tween_property(_rune_focus, "rotation", Vector3(deg_to_rad(-12.0), 0.0, deg_to_rad(-18.0 * float(stage))), 0.075)
+		_attack_tween.tween_property(_rune_focus, "position", _rune_focus_home, 0.17)
+		_attack_tween.parallel().tween_property(_rune_focus, "rotation", Vector3.ZERO, 0.17)
+	if is_instance_valid(_pulse_ring):
+		_pulse_ring.visible = true
+		_pulse_ring.scale = Vector3.ONE * 0.18
+		var pulse_tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		pulse_tween.tween_property(_pulse_ring, "scale", Vector3.ONE * (0.65 + float(stage) * 0.20), 0.16)
+		pulse_tween.tween_callback(func(): if is_instance_valid(_pulse_ring): _pulse_ring.visible = false)
+	_play_ui_sound("confirm")
+
+func _apply_enemy_damage(index: int, damage: int) -> void:
+	if index < 0 or index >= enemies.size():
+		return
+	var data: Dictionary = enemies[index]
+	var enemy := data.get("node") as Node3D
+	if not is_instance_valid(enemy):
+		return
+	var remaining_hp := maxi(0, int(data.get("hp", ENEMY_MAX_HP)) - damage)
+	data["hp"] = remaining_hp
+	enemies[index] = data
+	var core := enemy.get_node_or_null("Core") as MeshInstance3D
+	if core != null:
+		var health_ratio := float(remaining_hp) / float(ENEMY_MAX_HP)
+		core.scale = Vector3.ONE * (0.55 + health_ratio * 0.45)
+		core.material_override = _material(Color(1.0, 0.30, 0.18) if health_ratio < 0.35 else Color(0.24, 0.86, 1.0), true)
+	var hit_tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	hit_tween.tween_property(enemy, "scale", Vector3(1.16, 0.84, 1.16), 0.07)
+	hit_tween.tween_property(enemy, "scale", Vector3.ONE, 0.13)
+	var spark := MeshInstance3D.new()
+	var spark_mesh := SphereMesh.new()
+	spark_mesh.radius = 0.20
+	spark_mesh.height = 0.40
+	spark.mesh = spark_mesh
+	spark.material_override = _material(Color(0.70, 0.94, 1.0), true)
+	spark.position = enemy.global_position + Vector3(0.0, 0.2, -0.72)
+	add_child(spark)
+	var spark_tween := create_tween()
+	spark_tween.tween_property(spark, "scale", Vector3.ONE * 1.8, 0.16)
+	spark_tween.parallel().tween_property(spark, "position:y", spark.position.y + 0.32, 0.16)
+	spark_tween.tween_callback(spark.queue_free)
+	if remaining_hp <= 0:
+		enemy.queue_free()
+		var remaining := 0
+		for check in enemies:
+			if int(check.get("hp", 0)) > 0:
+				remaining += 1
+		if remaining == 0:
+			_complete_first_quest()
+	_refresh_combat_ui()
+	_show_message("Импульс: −%d · Куб: %d/%d HP" % [damage, remaining_hp, ENEMY_MAX_HP])
 
 func _complete_first_quest() -> void:
 	if quest_completed:
 		return
 	quest_completed = true
-	player_weapon = "Стальной меч"
-	player_damage = 40
-	_show_message("Испытание пройдено! Получен Стальной меч. Прочность: бесконечная.")
+	player_relic = "Сердце рун"
+	player_damage = 32
+	combo_stage = 0
+	combo_window_timer = 0.0
+	_show_message("Испытание пройдено! Сердце рун пробуждено: импульс усилен до 32.")
+	_refresh_combat_ui()
+
+func _begin_dodge() -> void:
+	if not started or dodge_cooldown > 0.0 or not is_instance_valid(player):
+		return
+	var stick := Vector2.ZERO
+	if is_instance_valid(joystick):
+		stick = joystick.get("output")
+	if stick.length() > 0.15:
+		dodge_direction = player.global_transform.basis.x * stick.x - (-player.global_transform.basis.z) * stick.y
+	else:
+		dodge_direction = -player.global_transform.basis.z
+	dodge_direction.y = 0.0
+	dodge_direction = dodge_direction.normalized()
+	dodge_time = 0.22
+	dodge_cooldown = 1.2
+	player_invulnerability = 0.38
+	_play_ui_sound("click")
+
+func _apply_player_damage(amount: int) -> void:
+	if player_invulnerability > 0.0 or player_hp <= 0:
+		return
+	player_hp = maxi(0, player_hp - amount)
+	player_invulnerability = 0.62
+	if is_instance_valid(camera):
+		var shake := create_tween()
+		shake.tween_property(camera, "position", _camera_home_position + Vector3(0.055, 0.025, 0.0), 0.045)
+		shake.tween_property(camera, "position", _camera_home_position, 0.10)
+	_refresh_combat_ui()
+	if player_hp <= 0:
+		_show_message("Сила иссякла. Ты возвращаешься к порталу.")
+		var respawn := get_tree().create_timer(1.15)
+		respawn.timeout.connect(func():
+			if is_instance_valid(player):
+				player.global_position = Vector3(0.0, 0.08, 5.0)
+				(player as CharacterBody3D).velocity = Vector3.ZERO
+			player_hp = PLAYER_MAX_HP
+			player_invulnerability = 1.0
+			_refresh_combat_ui()
+		)
+
+func _refresh_combat_ui() -> void:
+	if is_instance_valid(health_bar):
+		health_bar.max_value = PLAYER_MAX_HP
+		health_bar.value = player_hp
+	if is_instance_valid(health_value_label):
+		health_value_label.text = "ЗДОРОВЬЕ  %d / %d" % [player_hp, PLAYER_MAX_HP]
+	if is_instance_valid(quest_status_label):
+		var remaining := 0
+		var nearest_hp := -1
+		var nearest_distance := INF
+		for data in enemies:
+			var enemy := data.get("node") as Node3D
+			var hp := int(data.get("hp", 0))
+			if hp > 0:
+				remaining += 1
+				if is_instance_valid(enemy) and is_instance_valid(player):
+					var distance := enemy.global_position.distance_to(player.global_position)
+					if distance < nearest_distance:
+						nearest_distance = distance
+						nearest_hp = hp
+		if quest_completed:
+			quest_status_label.text = "✦ СЕРДЦЕ РУН ПРОБУЖДЕНО"
+		elif quest_started:
+			quest_status_label.text = "КУБЫ: %d / 3   ·   БЛИЖАЙШИЙ: %s HP" % [remaining, str(nearest_hp) if nearest_hp >= 0 else "—"]
+		else:
+			quest_status_label.text = "Исследуй древний путь"
+	if is_instance_valid(combo_status_label) and combo_window_timer <= 0.0:
+		combo_status_label.text = "КОМБО"
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -1345,12 +1682,63 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
-	info_label = Label.new()
-	info_label.text = ""
-	info_label.position = Vector2(24, 28)
-	info_label.add_theme_font_size_override("font_size", 26)
-	info_label.visible = false
-	root.add_child(info_label)
+
+	var status_panel := PanelContainer.new()
+	status_panel.position = Vector2(18.0, 16.0)
+	status_panel.custom_minimum_size = Vector2(252.0, 70.0)
+	var status_style := StyleBoxFlat.new()
+	status_style.bg_color = Color(0.025, 0.045, 0.085, 0.78)
+	status_style.border_color = Color(0.36, 0.72, 0.92, 0.78)
+	status_style.set_border_width_all(1)
+	status_style.set_corner_radius_all(12)
+	status_panel.add_theme_stylebox_override("panel", status_style)
+	root.add_child(status_panel)
+	var status_column := VBoxContainer.new()
+	status_column.add_theme_constant_override("separation", 4)
+	status_panel.add_child(status_column)
+	health_value_label = Label.new()
+	health_value_label.add_theme_font_size_override("font_size", 14)
+	health_value_label.add_theme_color_override("font_color", Color(0.93, 0.97, 1.0))
+	status_column.add_child(health_value_label)
+	health_bar = ProgressBar.new()
+	health_bar.custom_minimum_size = Vector2(220.0, 13.0)
+	health_bar.max_value = PLAYER_MAX_HP
+	health_bar.value = player_hp
+	health_bar.show_percentage = false
+	status_column.add_child(health_bar)
+
+	quest_status_label = Label.new()
+	quest_status_label.position = Vector2(22.0, 96.0)
+	quest_status_label.add_theme_font_size_override("font_size", 14)
+	quest_status_label.add_theme_color_override("font_color", Color(0.77, 0.91, 1.0))
+	root.add_child(quest_status_label)
+
+	combo_status_label = Label.new()
+	combo_status_label.anchor_left = 0.5
+	combo_status_label.anchor_right = 0.5
+	combo_status_label.offset_left = -105.0
+	combo_status_label.offset_right = 105.0
+	combo_status_label.offset_top = 20.0
+	combo_status_label.offset_bottom = 52.0
+	combo_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	combo_status_label.add_theme_font_size_override("font_size", 17)
+	combo_status_label.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0))
+	root.add_child(combo_status_label)
+
+	combat_message_label = Label.new()
+	combat_message_label.anchor_left = 0.5
+	combat_message_label.anchor_right = 0.5
+	combat_message_label.offset_left = -220.0
+	combat_message_label.offset_right = 220.0
+	combat_message_label.offset_top = 62.0
+	combat_message_label.offset_bottom = 96.0
+	combat_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	combat_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	combat_message_label.add_theme_font_size_override("font_size", 15)
+	combat_message_label.add_theme_color_override("font_color", Color(1.0, 0.91, 0.70))
+	combat_message_label.visible = false
+	root.add_child(combat_message_label)
+
 	joystick = Control.new()
 	joystick.name = "VirtualJoystick"
 	joystick.set_script(load("res://Scripts/virtual_joystick.gd"))
@@ -1364,38 +1752,80 @@ func _build_hud() -> void:
 	joystick.offset_bottom = 0
 	joystick.z_index = 10
 	root.add_child(joystick)
-	attack_button = _make_button("УДАР")
-	attack_button.custom_minimum_size = Vector2(112, 62)
+
+	attack_button = _make_button("ИМПУЛЬС")
+	attack_button.custom_minimum_size = Vector2(146.0, 82.0)
 	attack_button.anchor_left = 1.0
 	attack_button.anchor_right = 1.0
 	attack_button.anchor_top = 1.0
 	attack_button.anchor_bottom = 1.0
-	attack_button.offset_left = -145
-	attack_button.offset_right = -22
-	attack_button.offset_top = -100
-	attack_button.offset_bottom = -28
+	attack_button.offset_left = -170.0
+	attack_button.offset_right = -20.0
+	attack_button.offset_top = -112.0
+	attack_button.offset_bottom = -26.0
+	attack_button.add_theme_font_size_override("font_size", 17)
+	_style_action_button(attack_button, true)
 	attack_button.pressed.connect(_player_attack)
 	root.add_child(attack_button)
+
+	dodge_button = _make_button("РЫВОК")
+	dodge_button.custom_minimum_size = Vector2(126.0, 66.0)
+	dodge_button.anchor_left = 1.0
+	dodge_button.anchor_right = 1.0
+	dodge_button.anchor_top = 1.0
+	dodge_button.anchor_bottom = 1.0
+	dodge_button.offset_left = -158.0
+	dodge_button.offset_right = -28.0
+	dodge_button.offset_top = -192.0
+	dodge_button.offset_bottom = -126.0
+	dodge_button.add_theme_font_size_override("font_size", 15)
+	_style_action_button(dodge_button, false)
+	dodge_button.pressed.connect(_begin_dodge)
+	root.add_child(dodge_button)
+
 	var pause_button := _make_button("Ⅱ")
-	pause_button.custom_minimum_size = Vector2(54, 54)
+	pause_button.custom_minimum_size = Vector2(58.0, 58.0)
 	pause_button.anchor_left = 1.0
 	pause_button.anchor_right = 1.0
 	pause_button.anchor_top = 0.0
 	pause_button.anchor_bottom = 0.0
-	pause_button.offset_left = -72
-	pause_button.offset_right = -18
-	pause_button.offset_top = 18
-	pause_button.offset_bottom = 72
+	pause_button.offset_left = -76.0
+	pause_button.offset_right = -18.0
+	pause_button.offset_top = 18.0
+	pause_button.offset_bottom = 76.0
 	pause_button.pressed.connect(_open_pause_menu)
+	_style_action_button(pause_button, false)
 	root.add_child(pause_button)
+	_refresh_combat_ui()
+
+func _style_action_button(button: Button, primary: bool) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.08, 0.25, 0.38, 0.94) if primary else Color(0.04, 0.09, 0.16, 0.88)
+	normal.border_color = Color(0.36, 0.83, 1.0, 0.96) if primary else Color(0.58, 0.72, 0.88, 0.84)
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(18)
+	normal.content_margin_left = 10.0
+	normal.content_margin_right = 10.0
+	normal.content_margin_top = 8.0
+	normal.content_margin_bottom = 8.0
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = hover.bg_color.lightened(0.18)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = pressed.bg_color.darkened(0.25)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", hover)
 
 func _make_button(label_text: String) -> Button:
 	var button := Button.new()
 	button.text = label_text
-	button.custom_minimum_size = Vector2(150, 68)
-	button.add_theme_font_size_override("font_size", 22)
+	button.custom_minimum_size = Vector2(150.0, 68.0)
+	button.add_theme_font_size_override("font_size", 19)
 	button.button_down.connect(_play_ui_sound.bind("click"))
-	button.pressed.connect(_play_ui_sound.bind("confirm"))
 	return button
 
 func _open_pause_menu() -> void:
@@ -1409,10 +1839,12 @@ func _open_pause_menu() -> void:
 	dialog.popup_centered(Vector2i(360, 180))
 
 func _show_message(message: String) -> void:
-	var dialog := AcceptDialog.new()
-	dialog.dialog_text = message
-	add_child(dialog)
-	dialog.popup_centered()
+	if is_instance_valid(combat_message_label):
+		combat_message_label.text = message
+		combat_message_label.visible = true
+		_combat_message_timer = 2.35
+	else:
+		push_warning(message)
 
 func _add_terrain_and_path() -> void:
 	var ground := StaticBody3D.new()
