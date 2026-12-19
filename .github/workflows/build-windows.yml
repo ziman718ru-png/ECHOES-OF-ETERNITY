@@ -21,6 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Configure Git SHA-256 repository support
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global init.defaultObjectFormat sha256
+          test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
+
       - name: Checkout
         uses: actions/checkout@v4
 
