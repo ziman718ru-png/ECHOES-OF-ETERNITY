@@ -46,7 +46,7 @@ var tutorial_seen := false
 var quest_started := false
 var quest_completed := false
 var player_hp := PLAYER_MAX_HP
-var player_relic := "Руническая перчатка"
+var player_style := "Безоружная техника"
 var player_damage := 25
 var enemies: Array[Dictionary] = []
 var attack_button: Button
@@ -64,9 +64,8 @@ var dodge_cooldown := 0.0
 var dodge_time := 0.0
 var player_invulnerability := 0.0
 var dodge_direction := Vector3.ZERO
-var _rune_focus: Node3D
-var _rune_focus_home := Vector3(0.53, -0.46, -0.94)
-var _pulse_ring: MeshInstance3D
+var _fist_visual: Node3D
+var _fist_visual_home := Vector3(0.53, -0.46, -0.94)
 var _attack_tween: Tween
 var _camera_home_position := Vector3(0.0, 1.62, 0.0)
 
@@ -1053,7 +1052,7 @@ func _build_world() -> void:
 	camera.current = true
 	body.add_child(camera)
 	_camera_home_position = camera.position
-	_create_rune_focus()
+	_create_fist_visual()
 
 func _add_box(label: String, pos: Vector3, size: Vector3, color: Color) -> void:
 	var mesh_node := MeshInstance3D.new()
@@ -1202,57 +1201,48 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 	return mat
 
 
-func _create_rune_focus() -> void:
-	_rune_focus = Node3D.new()
-	_rune_focus.name = "RuneFocus"
-	_rune_focus.position = _rune_focus_home
-	camera.add_child(_rune_focus)
-	var glove := MeshInstance3D.new()
-	var glove_mesh := CapsuleMesh.new()
-	glove_mesh.radius = 0.18
-	glove_mesh.height = 0.48
-	glove.mesh = glove_mesh
-	glove.rotation_degrees.z = -18.0
-	glove.material_override = _material(Color(0.12, 0.10, 0.22))
-	_rune_focus.add_child(glove)
-	var core := MeshInstance3D.new()
-	var core_mesh := SphereMesh.new()
-	core_mesh.radius = 0.135
-	core_mesh.height = 0.27
-	core.mesh = core_mesh
-	core.position = Vector3(0.0, 0.17, -0.02)
-	core.material_override = _material(Color(0.24, 0.82, 1.0), true)
-	_rune_focus.add_child(core)
-	var ring := MeshInstance3D.new()
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.16
-	ring_mesh.outer_radius = 0.205
-	ring.mesh = ring_mesh
-	ring.position = Vector3(0.0, 0.17, -0.02)
-	ring.rotation.x = PI / 2.0
-	ring.material_override = _material(Color(0.68, 0.52, 1.0), true)
-	_rune_focus.add_child(ring)
-	for i in range(3):
-		var shard := MeshInstance3D.new()
-		var shard_mesh := BoxMesh.new()
-		shard_mesh.size = Vector3(0.055, 0.20, 0.055)
-		shard.mesh = shard_mesh
-		var angle := TAU * float(i) / 3.0
-		shard.position = Vector3(cos(angle) * 0.27, 0.16, sin(angle) * 0.13)
-		shard.rotation.z = angle
-		shard.material_override = _material(Color(0.44, 0.72, 1.0), true)
-		_rune_focus.add_child(shard)
-	var pulse := MeshInstance3D.new()
-	var pulse_mesh := TorusMesh.new()
-	pulse_mesh.inner_radius = 0.42
-	pulse_mesh.outer_radius = 0.50
-	pulse.mesh = pulse_mesh
-	pulse.position = Vector3(0.0, 0.0, -1.25)
-	pulse.rotation.x = PI / 2.0
-	pulse.visible = false
-	pulse.material_override = _material(Color(0.30, 0.80, 1.0), true)
-	camera.add_child(pulse)
-	_pulse_ring = pulse
+func _create_fist_visual() -> void:
+	# Simple stylized first-person fist. No external weapon model is used.
+	_fist_visual = Node3D.new()
+	_fist_visual.name = "FirstPersonFist"
+	_fist_visual.position = _fist_visual_home
+	camera.add_child(_fist_visual)
+	var forearm := MeshInstance3D.new()
+	var forearm_mesh := CapsuleMesh.new()
+	forearm_mesh.radius = 0.135
+	forearm_mesh.height = 0.48
+	forearm.mesh = forearm_mesh
+	forearm.position = Vector3(0.0, -0.10, 0.18)
+	forearm.rotation_degrees.x = -18.0
+	forearm.material_override = _material(Color(0.36, 0.25, 0.22))
+	_fist_visual.add_child(forearm)
+	var palm := MeshInstance3D.new()
+	var palm_mesh := SphereMesh.new()
+	palm_mesh.radius = 0.19
+	palm_mesh.height = 0.30
+	palm.mesh = palm_mesh
+	palm.position = Vector3(0.0, 0.12, -0.10)
+	palm.scale = Vector3(1.0, 0.86, 0.82)
+	palm.material_override = _material(Color(0.72, 0.49, 0.38))
+	_fist_visual.add_child(palm)
+	for i in range(4):
+		var knuckle := MeshInstance3D.new()
+		var knuckle_mesh := SphereMesh.new()
+		knuckle_mesh.radius = 0.052
+		knuckle_mesh.height = 0.09
+		knuckle.mesh = knuckle_mesh
+		knuckle.position = Vector3(-0.115 + float(i) * 0.077, 0.22, -0.20)
+		knuckle.material_override = _material(Color(0.81, 0.59, 0.46))
+		_fist_visual.add_child(knuckle)
+	var thumb := MeshInstance3D.new()
+	var thumb_mesh := CapsuleMesh.new()
+	thumb_mesh.radius = 0.065
+	thumb_mesh.height = 0.20
+	thumb.mesh = thumb_mesh
+	thumb.position = Vector3(0.17, 0.07, -0.10)
+	thumb.rotation_degrees.z = -55.0
+	thumb.material_override = _material(Color(0.72, 0.49, 0.38))
+	_fist_visual.add_child(thumb)
 
 func _update_combat_timers(delta: float) -> void:
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
@@ -1404,7 +1394,7 @@ func _open_first_quest_menu() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	right.add_child(title)
 	var description := Label.new()
-	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы пробудить руническую перчатку.\n\nНаграда: Сердце рун — усиленный импульс и бесконечная энергия."
+	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы пробудить руническую перчатку.\n\nНаграда: Мастерство комбо — усиленный импульс и бесконечная энергия."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(description)
 	var accept := Button.new()
@@ -1420,7 +1410,7 @@ func _start_first_quest() -> void:
 	if quest_started:
 		return
 	quest_started = true
-	player_relic = "Руническая перчатка"
+	player_style = "Безоружная техника"
 	player_damage = 25
 	combo_stage = 0
 	combo_window_timer = 0.0
@@ -1434,7 +1424,7 @@ func _start_first_quest() -> void:
 			"attack_cooldown": 1.1 + float(i) * 0.48,
 			"windup": 0.0
 		})
-	_show_message("Задание принято! Кубы уязвимы во время полёта и отдыха.")
+	_show_message("Задание принято! Следи за атаками кубов и используй уклонение.")
 	_refresh_combat_ui()
 
 func _make_quest_cube(index: int) -> Node3D:
@@ -1537,21 +1527,16 @@ func _player_attack() -> void:
 	_apply_enemy_damage(target_index, damage)
 
 func _play_combo_animation(stage: int) -> void:
-	if is_instance_valid(_rune_focus):
+	if is_instance_valid(_fist_visual):
 		if _attack_tween != null and _attack_tween.is_running():
 			_attack_tween.kill()
 		_attack_tween = create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		var side := -0.16 if stage == 1 else (0.16 if stage == 2 else 0.0)
-		_attack_tween.tween_property(_rune_focus, "position", _rune_focus_home + Vector3(side, 0.10, -0.28), 0.075)
-		_attack_tween.parallel().tween_property(_rune_focus, "rotation", Vector3(deg_to_rad(-12.0), 0.0, deg_to_rad(-18.0 * float(stage))), 0.075)
-		_attack_tween.tween_property(_rune_focus, "position", _rune_focus_home, 0.17)
-		_attack_tween.parallel().tween_property(_rune_focus, "rotation", Vector3.ZERO, 0.17)
-	if is_instance_valid(_pulse_ring):
-		_pulse_ring.visible = true
-		_pulse_ring.scale = Vector3.ONE * 0.18
-		var pulse_tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		pulse_tween.tween_property(_pulse_ring, "scale", Vector3.ONE * (0.65 + float(stage) * 0.20), 0.16)
-		pulse_tween.tween_callback(func(): if is_instance_valid(_pulse_ring): _pulse_ring.visible = false)
+		var side := -0.14 if stage == 1 else (0.14 if stage == 2 else 0.0)
+		var rotation_amount := -14.0 if stage == 1 else (14.0 if stage == 2 else 0.0)
+		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home + Vector3(side, 0.10, -0.36), 0.075)
+		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3(deg_to_rad(-12.0), deg_to_rad(rotation_amount), deg_to_rad(-rotation_amount)), 0.075)
+		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home, 0.18)
+		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3.ZERO, 0.18)
 	_play_ui_sound("confirm")
 
 func _apply_enemy_damage(index: int, damage: int) -> void:
@@ -1599,11 +1584,11 @@ func _complete_first_quest() -> void:
 	if quest_completed:
 		return
 	quest_completed = true
-	player_relic = "Сердце рун"
+	player_style = "Мастерство комбо"
 	player_damage = 32
 	combo_stage = 0
 	combo_window_timer = 0.0
-	_show_message("Испытание пройдено! Сердце рун пробуждено: импульс усилен до 32.")
+	_show_message("Испытание пройдено! Мастерство комбо пробуждено: импульс усилен до 32.")
 	_refresh_combat_ui()
 
 func _begin_dodge() -> void:
@@ -1666,7 +1651,7 @@ func _refresh_combat_ui() -> void:
 						nearest_distance = distance
 						nearest_hp = hp
 		if quest_completed:
-			quest_status_label.text = "✦ СЕРДЦЕ РУН ПРОБУЖДЕНО"
+			quest_status_label.text = "✦ МАСТЕРСТВО КОМБО ОТКРЫТО"
 		elif quest_started:
 			quest_status_label.text = "КУБЫ: %d / 3   ·   БЛИЖАЙШИЙ: %s HP" % [remaining, str(nearest_hp) if nearest_hp >= 0 else "—"]
 		else:
