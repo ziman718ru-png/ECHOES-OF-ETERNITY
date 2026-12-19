@@ -38,6 +38,24 @@ def download(url, dest, expected_md5=None):
             dest.unlink(missing_ok=True)
             raise RuntimeError(f"MD5 mismatch for {dest.name}")
 
+def download_medieval_road():
+    """Fetch a small CC0 low-poly medieval dirt-path tile for the forest trail."""
+    url = "https://cdn.3dassets.dev/assets/28729/v1/model.glb"
+    dest = ROOT / "Assets" / "World" / "MedievalDirtPathTile.glb"
+    download(url, dest)
+    data = dest.read_bytes()
+    if len(data) < 5000 or data[:4] != b"glTF":
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("The medieval dirt-path GLB failed its integrity check.")
+    (dest.parent / "LICENSE.txt").write_text(
+        "Medieval MMO Starter Realm - Dirt Path Tile\n"
+        "Source: https://3dassets.dev/assets/medieval-mmo-starter-realm-dirt-path-tile-aec68d8f\n"
+        "Model: https://cdn.3dassets.dev/assets/28729/v1/model.glb\n"
+        "License: CC0 1.0 Universal\n",
+        encoding="utf-8"
+    )
+    print("Downloaded CC0 medieval dirt-path tile:", len(data), "bytes")
+
 def main():
     assets = get_json(API + "/assets?type=models")
     wanted = [
@@ -110,6 +128,7 @@ def main():
         "The Poly Haven API requires a unique User-Agent and visible attribution when using the live API.\n",
         encoding="utf-8"
     )
+    download_medieval_road()
 
 if __name__ == "__main__":
     main()
