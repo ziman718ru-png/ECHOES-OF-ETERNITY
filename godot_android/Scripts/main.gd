@@ -6,6 +6,7 @@ const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 var player: Node3D
 var camera: Camera3D
 var menu_layer: CanvasLayer
+var menu_column: VBoxContainer
 var hud_layer: CanvasLayer
 var info_label: Label
 var joystick: Control
@@ -213,6 +214,7 @@ func _build_menu() -> void:
 	center.add_child(panel)
 
 	var column := VBoxContainer.new()
+	menu_column = column
 	column.add_theme_constant_override("separation", 14)
 	panel.add_child(column)
 
@@ -355,13 +357,13 @@ func _download_failed(message: String) -> void:
 	loading_bar.visible = false
 	var retry := _make_button("ПОВТОРИТЬ")
 	retry.pressed.connect(_begin_resource_download)
-	(menu_layer.get_child(1).get_child(0) as VBoxContainer).add_child(retry)
+	menu_column.add_child(retry)
 	loading_active = false
 
 func _set_menu_loading(is_loading: bool) -> void:
 	loading_label.visible = true
 	loading_bar.visible = is_loading
-	for child in (menu_layer.get_child(1).get_child(0) as VBoxContainer).get_children():
+	for child in menu_column.get_children():
 		if child is Button:
 			child.disabled = is_loading
 
@@ -647,6 +649,18 @@ func _add_polyhaven_models() -> bool:
 		return false
 	var tree_scenes: Array[PackedScene] = []
 	var rock_scenes: Array[PackedScene] = []
+	# Prefer the hand-picked CC0 stylized tree pack over photorealistic fallback models.
+	var stylized_manifest_path := "res://Assets/StylizedTrees/tree_manifest.json"
+	if FileAccess.file_exists(stylized_manifest_path):
+		var stylized_file := FileAccess.open(stylized_manifest_path, FileAccess.READ)
+		if stylized_file != null:
+			var stylized_data: Variant = JSON.parse_string(stylized_file.get_as_text())
+			if stylized_data is Dictionary:
+				for model_path in stylized_data.get("trees", []):
+					var stylized_scene := load(str(model_path)) as PackedScene
+					if stylized_scene != null:
+						tree_scenes.append(stylized_scene)
+
 	for asset in parsed["assets"]:
 		if not asset is Dictionary or not asset.has("model"):
 			continue
@@ -654,14 +668,15 @@ func _add_polyhaven_models() -> bool:
 		if packed == null:
 			continue
 		if str(asset.get("role", "")) == "tree":
-			tree_scenes.append(packed)
+			if tree_scenes.is_empty():
+				tree_scenes.append(packed)
 		elif str(asset.get("role", "")) in ["rock", "plant"]:
 			rock_scenes.append(packed)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
 	if not tree_scenes.is_empty():
-		for i in range(3):
-			var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
+		for i in range(5):
+			var instance := tree_scenes[i % tree_scenes.size()].instantiate()
 			var x := rng.randf_range(-25.0, 25.0)
 			var z := rng.randf_range(-25.0, 20.0)
 			if absf(x) < 5.0 and z < 5.0 and z > -18.0:
