@@ -387,6 +387,7 @@ func _add_multimesh_batch(mesh: Mesh, material: Material, positions: PackedVecto
 	var batch_node := MultiMeshInstance3D.new()
 	batch_node.multimesh = batch
 	batch_node.material_override = material
+	batch_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	batch_node.visibility_range_end = visible_distance
 	batch_node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(batch_node)
@@ -555,7 +556,7 @@ func _add_polyhaven_models() -> bool:
 			instance.position = Vector3(rng.randf_range(-27.0, 27.0), 0.0, rng.randf_range(-25.0, 23.0))
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			instance.scale = Vector3.ONE * rng.randf_range(0.55, 1.25)
-			_add_world_instance(instance, 28.0)
+			_add_world_instance(instance, 30.0, "rock")
 			await get_tree().process_frame
 	return not tree_scenes.is_empty()
 
@@ -575,6 +576,8 @@ func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: 
 		root_geometry.visibility_range_begin = near_distance
 		root_geometry.visibility_range_end = far_distance
 		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root_geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := node as GeometryInstance3D
 		geometry.visibility_range_begin = near_distance
