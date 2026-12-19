@@ -1228,8 +1228,11 @@ func _build_world() -> void:
 	add_child(_sun_light)
 
 	_add_terrain_and_path()
-	# Batched low-cost forest is always present; a small number of detailed
-	# foreground assets add visual variety without flooding mobile draw calls.
+	# Always build a guaranteed baseline forest and ground cover first. Imported
+	# glTF assets supplement this baseline but can never leave the world bare.
+	_add_fallback_forest()
+	_add_grass_detail()
+	print("BASE_ENVIRONMENT_READY fallback_forest=true grass_instances=", 740 if _is_pc_build() else 620)
 	await _add_polyhaven_models()
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
