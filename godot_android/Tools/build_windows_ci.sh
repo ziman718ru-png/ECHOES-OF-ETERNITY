@@ -27,6 +27,7 @@ docker run --rm \
 
     echo "Checking the fully textured 3D environment..."
     "$GODOT" --headless --path . --quit-after 900 -- --smoke-world 2>&1 | tee build/windows/world.log
+    grep -F "BASE_ENVIRONMENT_READY" build/windows/world.log
     grep -F "STYLIZED_ASSETS_READY" build/windows/world.log
     grep -F "WORLD_SMOKE_TEST_OK" build/windows/world.log
 
