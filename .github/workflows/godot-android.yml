@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Godot and export templates
         uses: chickensoft-games/setup-godot@v1
@@ -53,9 +55,6 @@ jobs:
 
       - name: Export Android APK and content pack
         shell: bash
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
         run: |
           set -euo pipefail
           mkdir -p build
