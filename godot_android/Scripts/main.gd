@@ -72,7 +72,7 @@ func _apply_mobile_optimizations() -> void:
 	var adapter := (RenderingServer.get_video_adapter_name() + " " + RenderingServer.get_video_adapter_vendor()).to_lower()
 	# Avoid classifying a low-cost 8-core phone as a flagship from CPU count alone.
 	# Infinix Hot 50i is deliberately assigned Performance until physical profiling proves otherwise.
-	var known_entry_phone := model.contains("hot 50i") or model.contains("redmi a") or model.contains("galaxy a0")
+	var known_entry_phone := model.contains("hot 50i") or model.contains("x6531b") or model.contains("redmi a") or model.contains("galaxy a0")
 	var known_fast_gpu := adapter.contains("adreno 7") or adapter.contains("adreno 8") or adapter.contains("mali-g7") or adapter.contains("immortalis")
 	if known_entry_phone or cpu_cores <= 4 or pixel_count >= 2500000:
 		_quality_profile_name = "performance"
