@@ -543,8 +543,8 @@ func _build_castle_menu_diorama() -> void:
 	var castle_camera := Camera3D.new()
 	castle_camera.position = Vector3(0,5.2,20)
 	castle_camera.fov = 48.0
-	castle_camera.look_at(Vector3(0,3.2,0),Vector3.UP)
 	castle_menu_diorama.add_child(castle_camera)
+	castle_camera.look_at(Vector3(0,3.2,0),Vector3.UP)
 	var cliff := BoxMesh.new()
 	cliff.size = Vector3(42,1.4,34)
 	_add_menu_mesh(castle_menu_diorama,cliff,Vector3(0,-1.7,-2),_material(Color(0.18,0.20,0.19)),Vector3.ONE,Vector3.ZERO,"CastleCliff")
