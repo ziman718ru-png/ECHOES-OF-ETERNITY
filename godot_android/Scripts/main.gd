@@ -1803,7 +1803,7 @@ func _play_cube_death(enemy: Node3D, enemy_index: int) -> void:
 	var pattern := enemy_index % 3
 	var debris := Node3D.new()
 	debris.name = "CubeDeathEffect_%d" % enemy_index
-	debris.global_position = origin
+	debris.position = origin
 	add_child(debris)
 
 	# A readable impact ring anchors the effect without using expensive real-time particles.
