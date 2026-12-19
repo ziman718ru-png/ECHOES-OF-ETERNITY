@@ -177,74 +177,121 @@ func _build_menu() -> void:
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
 	add_child(menu_layer)
+
 	var background := ColorRect.new()
-	background.color = Color(0.025, 0.035, 0.075, 1.0)
+	background.color = Color(0.018, 0.028, 0.055, 1.0)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_layer.add_child(background)
 
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.10, 0.18, 0.25, 0.28)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_bottom = 0.58
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_layer.add_child(backdrop)
+
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.offset_left = 20
+	center.offset_right = -20
 	menu_layer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(minf(440.0, get_viewport().get_visible_rect().size.x - 40.0), 0.0)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.035, 0.055, 0.09, 0.94)
+	panel_style.border_color = Color(0.24, 0.48, 0.68, 0.72)
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(22)
+	panel_style.content_margin_left = 28
+	panel_style.content_margin_right = 28
+	panel_style.content_margin_top = 34
+	panel_style.content_margin_bottom = 30
+	panel.add_theme_stylebox_override("panel", panel_style)
+	center.add_child(panel)
+
 	var column := VBoxContainer.new()
-	column.custom_minimum_size = Vector2(460, 0)
-	column.add_theme_constant_override("separation", 18)
-	center.add_child(column)
+	column.add_theme_constant_override("separation", 14)
+	panel.add_child(column)
+
+	var emblem := Label.new()
+	emblem.text = "✦"
+	emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	emblem.add_theme_font_size_override("font_size", 34)
+	emblem.add_theme_color_override("font_color", Color(0.45, 0.78, 1.0))
+	column.add_child(emblem)
+
+	var eyebrow := Label.new()
+	eyebrow.text = "A FANTASY ADVENTURE"
+	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	eyebrow.add_theme_font_size_override("font_size", 12)
+	eyebrow.add_theme_color_override("font_color", Color(0.52, 0.70, 0.83))
+	column.add_child(eyebrow)
 
 	var title := Label.new()
 	title.text = "ECHOES OF\nETERNITY"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 48)
-	title.add_theme_color_override("font_color", Color(0.78, 0.86, 1.0))
+	title.add_theme_font_size_override("font_size", 42)
+	title.add_theme_color_override("font_color", Color(0.88, 0.93, 1.0))
 	column.add_child(title)
 
+	var divider := ColorRect.new()
+	divider.custom_minimum_size = Vector2(92, 2)
+	divider.color = Color(0.28, 0.63, 0.86, 0.9)
+	divider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(divider)
+
 	var subtitle := Label.new()
-	subtitle.text = "Пробуждение Этерии"
+	subtitle.text = "Пробудись. Исследуй. Измени Этерию."
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 23)
-	subtitle.add_theme_color_override("font_color", Color(0.55, 0.72, 0.95))
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.add_theme_font_size_override("font_size", 16)
+	subtitle.add_theme_color_override("font_color", Color(0.67, 0.77, 0.88))
 	column.add_child(subtitle)
 
-	var start_button := _make_button("ИГРАТЬ")
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 12
+	column.add_child(spacer)
+
+	var start_button := _make_button("НАЧАТЬ ПУТЕШЕСТВИЕ")
+	start_button.custom_minimum_size = Vector2(0, 62)
+	start_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var button_style := StyleBoxFlat.new()
+	button_style.bg_color = Color(0.12, 0.38, 0.58, 1.0)
+	button_style.border_color = Color(0.38, 0.72, 0.92, 1.0)
+	button_style.set_border_width_all(1)
+	button_style.set_corner_radius_all(13)
+	button_style.content_margin_top = 10
+	button_style.content_margin_bottom = 10
+	start_button.add_theme_stylebox_override("normal", button_style)
+	var hover_style := button_style.duplicate() as StyleBoxFlat
+	hover_style.bg_color = Color(0.16, 0.48, 0.69, 1.0)
+	start_button.add_theme_stylebox_override("hover", hover_style)
+	start_button.add_theme_stylebox_override("pressed", hover_style)
+	start_button.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	start_button.add_theme_font_size_override("font_size", 17)
 	start_button.pressed.connect(_begin_resource_download)
 	column.add_child(start_button)
 
-	var settings_title := Label.new()
-	settings_title.text = "НАСТРОЙКИ ГРАФИКИ"
-	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	settings_title.add_theme_font_size_override("font_size", 19)
-	settings_title.add_theme_color_override("font_color", Color(0.62, 0.76, 0.98))
-	column.add_child(settings_title)
-
-	_motion_smoothing_toggle = CheckButton.new()
-	_motion_smoothing_toggle.text = "Сглаживание движения"
-	_motion_smoothing_toggle.button_pressed = _motion_smoothing_enabled
-	_motion_smoothing_toggle.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_motion_smoothing_toggle.toggled.connect(_on_motion_smoothing_toggled)
-	column.add_child(_motion_smoothing_toggle)
-
-	var smoothing_note := Label.new()
-	smoothing_note.text = "Интерполяция движения между обновлениями физики. Не увеличивает реальный FPS."
-	smoothing_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	smoothing_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	smoothing_note.add_theme_font_size_override("font_size", 14)
-	smoothing_note.add_theme_color_override("font_color", Color(0.65, 0.70, 0.80))
-	column.add_child(smoothing_note)
-
-	var note := Label.new()
-	note.text = "При первом запуске будут загружены игровые ресурсы."
-	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_color_override("font_color", Color(0.72, 0.76, 0.85))
-	column.add_child(note)
+	var footer := Label.new()
+	footer.text = "ANDROID  •  EARLY ACCESS"
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.add_theme_font_size_override("font_size", 10)
+	footer.add_theme_color_override("font_color", Color(0.42, 0.52, 0.63))
+	column.add_child(footer)
 
 	loading_label = Label.new()
 	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	loading_label.add_theme_font_size_override("font_size", 19)
+	loading_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	loading_label.add_theme_font_size_override("font_size", 15)
+	loading_label.add_theme_color_override("font_color", Color(0.75, 0.87, 0.96))
 	loading_label.visible = false
 	column.add_child(loading_label)
 
 	loading_bar = ProgressBar.new()
-	loading_bar.custom_minimum_size = Vector2(0, 24)
+	loading_bar.custom_minimum_size = Vector2(0, 12)
 	loading_bar.min_value = 0
 	loading_bar.max_value = 100
 	loading_bar.value = 0
@@ -388,25 +435,68 @@ func _add_box(label: String, pos: Vector3, size: Vector3, color: Color) -> void:
 	add_child(mesh_node)
 
 func _add_fallback_forest() -> void:
-	# Two MultiMesh batches replace dozens of individual MeshInstance nodes.
-	var positions := PackedVector3Array()
-	for i in range(18):
-		var x := float((i * 17) % 31) - 15.0
-		var z := float((i * 23) % 35) - 17.0
-		if absf(x) < 3.5 and z < 5.0 and z > -16.0:
+	# Four instanced batches create two stylized tree silhouettes with very few draw calls.
+	var broadleaf_positions := PackedVector3Array()
+	var pine_positions := PackedVector3Array()
+	for i in range(24):
+		var x := float((i * 17) % 39) - 19.0
+		var z := float((i * 23) % 43) - 21.0
+		if absf(x) < 4.0 and z < 6.0 and z > -18.0:
 			continue
-		positions.append(Vector3(x, 0.0, z))
-	if positions.is_empty():
-		return
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.22
-	trunk_mesh.bottom_radius = 0.34
-	trunk_mesh.height = 2.4
-	_add_multimesh_batch(trunk_mesh, _material(Color(0.25, 0.15, 0.1)), positions, Vector3(0.0, 1.2, 0.0), Vector3.ONE, 48.0)
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radius = 1.25
-	crown_mesh.height = 2.2
-	_add_multimesh_batch(crown_mesh, _material(Color(0.12, 0.32, 0.2)), positions, Vector3(0.0, 2.8, 0.0), Vector3.ONE, 48.0)
+		var tree_pos := Vector3(x, 0.0, z)
+		if i % 3 == 0:
+			pine_positions.append(tree_pos)
+		else:
+			broadleaf_positions.append(tree_pos)
+	if not broadleaf_positions.is_empty():
+		var trunk := CylinderMesh.new()
+		trunk.top_radius = 0.13
+		trunk.bottom_radius = 0.24
+		trunk.height = 2.5
+		_add_multimesh_batch(trunk, _material(Color(0.28, 0.17, 0.11)), broadleaf_positions, Vector3(0.0, 1.25, 0.0), Vector3.ONE, 52.0)
+		var broadleaf := _make_broadleaf_canopy_mesh()
+		_add_multimesh_batch(broadleaf, _material(Color(0.16, 0.38, 0.24)), broadleaf_positions, Vector3(0.0, 2.75, 0.0), Vector3.ONE, 52.0)
+	if not pine_positions.is_empty():
+		var pine_trunk := CylinderMesh.new()
+		pine_trunk.top_radius = 0.10
+		pine_trunk.bottom_radius = 0.19
+		pine_trunk.height = 3.0
+		_add_multimesh_batch(pine_trunk, _material(Color(0.26, 0.16, 0.11)), pine_positions, Vector3(0.0, 1.5, 0.0), Vector3.ONE, 52.0)
+		_add_multimesh_batch(_make_pine_canopy_mesh(), _material(Color(0.10, 0.30, 0.22)), pine_positions, Vector3(0.0, 0.0, 0.0), Vector3.ONE, 52.0)
+
+func _make_broadleaf_canopy_mesh() -> Mesh:
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 7
+	sphere.rings = 4
+	sphere.radius = 1.0
+	sphere.height = 1.9
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.append_from(sphere, 0, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.92, 0.95)), Vector3(0.0, 0.25, 0.0)))
+	surface.append_from(sphere, 0, Transform3D(Basis.IDENTITY.scaled(Vector3(0.78, 0.76, 0.78)), Vector3(-0.72, 0.72, 0.0)))
+	surface.append_from(sphere, 0, Transform3D(Basis.IDENTITY.scaled(Vector3(0.80, 0.78, 0.80)), Vector3(0.68, 0.68, 0.08)))
+	surface.generate_normals()
+	return surface.commit()
+
+func _make_pine_canopy_mesh() -> Mesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var levels := [Vector2(1.18, 0.85), Vector2(1.85, 0.68), Vector2(2.48, 0.48), Vector2(3.12, 0.05)]
+	var segments := 7
+	for level in range(levels.size() - 1):
+		var lower := levels[level]
+		var upper := levels[level + 1]
+		for i in range(segments):
+			var a0 := TAU * float(i) / float(segments)
+			var a1 := TAU * float(i + 1) / float(segments)
+			var p0 := Vector3(cos(a0) * lower.y, lower.x, sin(a0) * lower.y)
+			var p1 := Vector3(cos(a1) * lower.y, lower.x, sin(a1) * lower.y)
+			var tip := Vector3(0.0, upper.x, 0.0)
+			surface.add_vertex(p0)
+			surface.add_vertex(p1)
+			surface.add_vertex(tip)
+	surface.generate_normals()
+	return surface.commit()
 
 func _add_multimesh_batch(mesh: Mesh, material: Material, positions: PackedVector3Array, offset: Vector3, object_scale: Vector3, visible_distance: float) -> void:
 	var batch := MultiMesh.new()
