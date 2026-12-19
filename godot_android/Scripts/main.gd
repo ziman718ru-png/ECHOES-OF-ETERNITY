@@ -24,6 +24,11 @@ var _quality_frames := 0
 var _slow_samples := 0
 var _good_samples := 0
 var _render_scale := 1.0
+var _min_render_scale := 0.60
+var _max_render_scale := 0.90
+var _target_low_fps := 48.0
+var _target_high_fps := 57.0
+var _quality_profile_name := "balanced"
 var _sun_light: DirectionalLight3D
 var _world_ready := false
 var _motion_smoothing_enabled := false
@@ -59,16 +64,43 @@ func _on_motion_smoothing_toggled(enabled: bool) -> void:
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
+	var screen_size := DisplayServer.screen_get_size()
+	var pixel_count := int(screen_size.x) * int(screen_size.y)
+	var cpu_cores := OS.get_processor_count()
+	var adapter := (RenderingServer.get_video_adapter_name() + " " + RenderingServer.get_video_adapter_vendor()).to_lower()
+	# Conservative startup tiers; the live FPS controller fine-tunes resolution.
+	# Unknown GPUs stay on Balanced rather than assuming flagship performance.
+	if cpu_cores <= 4 or pixel_count >= 2500000:
+		_quality_profile_name = "performance"
+		_min_render_scale = 0.55
+		_max_render_scale = 0.78
+		_render_scale = 0.68
+		_target_low_fps = 42.0
+		_target_high_fps = 52.0
+	elif cpu_cores >= 8 and pixel_count <= 1600000 and adapter.length() > 0:
+		_quality_profile_name = "quality"
+		_min_render_scale = 0.68
+		_max_render_scale = 0.95
+		_render_scale = 0.86
+		_target_low_fps = 48.0
+		_target_high_fps = 58.0
+	else:
+		_quality_profile_name = "balanced"
+		_min_render_scale = 0.60
+		_max_render_scale = 0.88
+		_render_scale = 0.78
+		_target_low_fps = 45.0
+		_target_high_fps = 55.0
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	viewport.scaling_3d_scale = 0.85
+	viewport.scaling_3d_scale = _render_scale
 	viewport.mesh_lod_threshold = 1.5
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
-	# The current prototype has no physics bodies; 30 Hz avoids unused CPU work.
+	# The prototype has no active rigid-body simulation; use a modest fixed tick.
 	Engine.physics_ticks_per_second = 30
-	# Compatibility renderer performs automatic frustum culling. Godot's GPU
-	# occlusion culling is not available in this renderer, so distant forest
-	# geometry uses conservative visibility ranges instead.
+	# Godot Compatibility renderer supplies automatic frustum culling. GPU
+	# occlusion culling is unavailable here, so visibility ranges trim distant meshes.
+	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, adapter])
 
 func _process(delta: float) -> void:
 	if loading_active and is_instance_valid(download_request):
@@ -108,7 +140,7 @@ func _update_dynamic_quality(delta: float) -> void:
 	_quality_timer = 0.0
 	_quality_frame_time = 0.0
 	_quality_frames = 0
-	if measured_fps < 48.0:
+	if measured_fps < _target_low_fps:
 		_slow_samples += 1
 		_good_samples = 0
 		if _slow_samples >= 2:
@@ -119,7 +151,7 @@ func _update_dynamic_quality(delta: float) -> void:
 				# Keep full shadows on capable phones; disable them only as a last resort.
 				_sun_light.shadow_enabled = false
 			_slow_samples = 0
-	elif measured_fps > 57.0:
+	elif measured_fps > _target_high_fps:
 		_good_samples += 1
 		_slow_samples = 0
 		if _good_samples >= 5:
