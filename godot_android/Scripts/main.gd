@@ -1221,7 +1221,10 @@ void fragment() {
 	grass_material.shader = grass_shader
 	floor_mesh.material_override = grass_material
 	add_child(floor_mesh)
-	var path_scene := load("res://Assets/World/MedievalDirtPathTile.glb") as PackedScene
+	var path_scene: PackedScene = null
+	var optional_path_model := "res://Assets/World/MedievalDirtPathTile.glb"
+	if ResourceLoader.exists(optional_path_model):
+		path_scene = load(optional_path_model) as PackedScene
 	if path_scene != null:
 		for i in range(7):
 			var tile := path_scene.instantiate() as Node3D
@@ -1324,22 +1327,12 @@ func _add_grass_detail() -> void:
 	add_child(grass_node)
 
 func _add_polyhaven_models() -> bool:
-	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
-	if not FileAccess.file_exists(manifest_path):
-		push_warning("Optional Poly Haven environment pack is missing.")
-		return false
-	var file := FileAccess.open(manifest_path, FileAccess.READ)
-	if file == null:
-		push_warning("Could not read the environment asset manifest.")
-		return false
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	if not parsed is Dictionary or not parsed.has("assets"):
-		push_warning("Environment asset manifest is invalid.")
-		return false
-
 	var tree_scenes: Array[PackedScene] = []
 	var foliage_scenes: Array[PackedScene] = []
 	var rock_scenes: Array[PackedScene] = []
+
+	# Load the bundled Quaternius models first. Poly Haven is optional and must
+	# never prevent the primary stylized environment assets from loading.
 	var stylized_manifest_path := "res://Assets/StylizedTrees/tree_manifest.json"
 	if FileAccess.file_exists(stylized_manifest_path):
 		var stylized_file := FileAccess.open(stylized_manifest_path, FileAccess.READ)
@@ -1355,23 +1348,29 @@ func _add_polyhaven_models() -> bool:
 					if foliage_scene != null:
 						foliage_scenes.append(foliage_scene)
 
-	# Keep the existing Poly Haven rock models; use their trees/plants only as a safe fallback.
-	for asset in parsed["assets"]:
-		if not asset is Dictionary or not asset.has("model"):
-			continue
-		var packed := load(str(asset["model"])) as PackedScene
-		if packed == null:
-			continue
-		var role := str(asset.get("role", ""))
-		if role == "tree" and tree_scenes.is_empty():
-			tree_scenes.append(packed)
-		elif role == "rock":
-			rock_scenes.append(packed)
-		elif role == "plant" and foliage_scenes.is_empty():
-			foliage_scenes.append(packed)
+	# Poly Haven assets are an optional supplement (primarily for rocks).
+	var manifest_path := "res://Assets/PolyHaven/asset_manifest.json"
+	if FileAccess.file_exists(manifest_path):
+		var file := FileAccess.open(manifest_path, FileAccess.READ)
+		if file != null:
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			if parsed is Dictionary and parsed.get("assets", null) is Array:
+				for asset in parsed["assets"]:
+					if not asset is Dictionary or not asset.has("model"):
+						continue
+					var packed := load(str(asset["model"])) as PackedScene
+					if packed == null:
+						continue
+					var role := str(asset.get("role", ""))
+					if role == "tree" and tree_scenes.is_empty():
+						tree_scenes.append(packed)
+					elif role == "rock":
+						rock_scenes.append(packed)
+					elif role == "plant" and foliage_scenes.is_empty():
+						foliage_scenes.append(packed)
 
 	if tree_scenes.is_empty():
-		push_warning("No imported tree models were found; the forest will be sparse.")
+		push_warning("No imported tree models were found; the forest will use the lightweight fallback.")
 		return false
 
 	var rng := RandomNumberGenerator.new()
@@ -1418,7 +1417,7 @@ func _add_polyhaven_models() -> bool:
 			_add_world_instance(rock, 30.0, "rock")
 			await get_tree().process_frame
 
-	print("Environment models: %d tree variants, %d foliage variants, %d rock models." % [tree_scenes.size(), foliage_scenes.size(), rock_scenes.size()])
+	print("STYLIZED_ASSETS_READY tree_variants=%d foliage_variants=%d rock_models=%d" % [tree_scenes.size(), foliage_scenes.size(), rock_scenes.size()])
 	return true
 
 func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: String) -> void:
