@@ -329,7 +329,12 @@ func _physics_process(delta: float) -> void:
 	player.rotation.y = yaw
 	camera.rotation.x = camera_pitch
 	var stick := Vector2.ZERO
-	if is_instance_valid(joystick):
+	if OS.has_feature("pc"):
+		stick.y = float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
+		if stick.length() > 1.0:
+			stick = stick.normalized()
+	elif is_instance_valid(joystick):
 		stick = joystick.get("output")
 	var right := player.global_transform.basis.x
 	var forward := -player.global_transform.basis.z
@@ -343,8 +348,8 @@ func _physics_process(delta: float) -> void:
 		body.velocity.z = dodge_direction.z * 10.5
 		dodge_time = maxf(0.0, dodge_time - delta)
 	else:
-		body.velocity.x = direction.x * 4.5 * minf(stick.length(), 1.0)
-		body.velocity.z = direction.z * 4.5 * minf(stick.length(), 1.0)
+		body.velocity.x = direction.x * (5.0 if OS.has_feature("pc") else 4.5) * minf(stick.length(), 1.0)
+		body.velocity.z = direction.z * (5.0 if OS.has_feature("pc") else 4.5) * minf(stick.length(), 1.0)
 	if not body.is_on_floor():
 		body.velocity.y -= 18.0 * delta
 	else:
@@ -385,25 +390,43 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples = 0
 		_good_samples = 0
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.keycode == KEY_CTRL and started:
-		if event.pressed:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		elif not event.echo:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not OS.has_feature("pc"):
+		if not started:
+			return
+		var screen_width := get_viewport().get_visible_rect().size.x
+		var camera_zone_left := screen_width * 0.5
+		if event is InputEventScreenTouch:
+			if event.pressed and event.position.x >= camera_zone_left and _camera_touch_index == -1:
+				_camera_touch_index = event.index
+			elif not event.pressed and event.index == _camera_touch_index:
+				_camera_touch_index = -1
+		elif event is InputEventScreenDrag and event.index == _camera_touch_index:
+			yaw -= event.relative.x * _camera_sensitivity
+			camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
+		elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.x >= camera_zone_left:
+			yaw -= event.relative.x * _camera_sensitivity
+			camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
 		return
 	if not started:
 		return
-	var screen_width := get_viewport().get_visible_rect().size.x
-	var camera_zone_left := screen_width * 0.5
-	if event is InputEventScreenTouch:
-		if event.pressed and event.position.x >= camera_zone_left and _camera_touch_index == -1:
-			_camera_touch_index = event.index
-		elif not event.pressed and event.index == _camera_touch_index:
-			_camera_touch_index = -1
-	elif event is InputEventScreenDrag and event.index == _camera_touch_index:
-		yaw -= event.relative.x * _camera_sensitivity
-		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.x >= camera_zone_left:
+	if event is InputEventKey and event.keycode == KEY_CTRL:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if event.pressed else Input.MOUSE_MODE_CAPTURED
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_F:
+				_player_attack()
+			KEY_SPACE:
+				_begin_dodge()
+			KEY_P:
+				_open_pause_menu()
+			KEY_F1:
+				_open_menu_settings()
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_player_attack()
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw -= event.relative.x * _camera_sensitivity
 		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
 
@@ -2016,6 +2039,25 @@ func _build_hud() -> void:
 	pause_button.pressed.connect(_open_pause_menu)
 	_style_action_button(pause_button, false)
 	root.add_child(pause_button)
+	if OS.has_feature("pc"):
+		joystick.hide()
+		attack_button.hide()
+		dodge_button.hide()
+		pause_button.hide()
+		var controls_hint := Label.new()
+		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   ЛКМ / F — атака   •   SPACE — рывок   •   P — пауза   •   CTRL — курсор"
+		controls_hint.anchor_left = 0.5
+		controls_hint.anchor_right = 0.5
+		controls_hint.anchor_top = 1.0
+		controls_hint.anchor_bottom = 1.0
+		controls_hint.offset_left = -390.0
+		controls_hint.offset_right = 390.0
+		controls_hint.offset_top = -34.0
+		controls_hint.offset_bottom = -8.0
+		controls_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		controls_hint.add_theme_font_size_override("font_size", 12)
+		controls_hint.add_theme_color_override("font_color", Color(0.91, 0.94, 1.0, 0.82))
+		root.add_child(controls_hint)
 	_refresh_combat_ui()
 
 func _style_action_button(button: Button, primary: bool) -> void:
