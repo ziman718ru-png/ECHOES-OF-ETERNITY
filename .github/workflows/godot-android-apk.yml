@@ -139,8 +139,9 @@ jobs:
               echo "Importing project and checking scripts..."
               "$GODOT_BIN" --headless --editor --path . --quit
 
-              echo "Running main scene headlessly to catch startup errors..."
-              "$GODOT_BIN" --headless --path . --quit-after 5
+              echo "Building the full 3D world headlessly, including imported tree models..."
+              "$GODOT_BIN" --headless --path . -- --smoke-world 2>&1 | tee build/world-smoke-test.log
+              grep -F "WORLD_SMOKE_TEST_OK" build/world-smoke-test.log
 
               echo "Exporting external game content pack..."
               mkdir -p build
