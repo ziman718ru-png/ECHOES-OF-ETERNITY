@@ -774,6 +774,18 @@ func _exit_game() -> void:
 	_play_ui_sound("back")
 	get_tree().quit()
 
+func _set_menu_loading(active: bool) -> void:
+	if not is_instance_valid(menu_column):
+		return
+	for child in menu_column.get_children():
+		if child == loading_label or child == loading_bar:
+			child.visible = active
+		else:
+			child.visible = not active
+	if active:
+		loading_label.text = "Проверка обновлений…"
+		loading_bar.value = 0.0
+
 func _begin_resource_download() -> void:
 	if loading_active:
 		return
