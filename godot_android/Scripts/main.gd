@@ -252,8 +252,9 @@ func _ready() -> void:
 	if "--smoke-menu" in OS.get_cmdline_user_args():
 		_build_menu()
 		await get_tree().process_frame
-		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8:
-			print("MENU_SMOKE_TEST_OK")
+		var version_footer := menu_column.get_child(menu_column.get_child_count() - 3) as Label if is_instance_valid(menu_column) and menu_column.get_child_count() >= 3 else null
+		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8 and version_footer != null and version_footer.text.contains("BUILD 0.3.0"):
+			print("MENU_SMOKE_TEST_OK version=0.3.0")
 		else:
 			push_error("MENU_SMOKE_TEST_FAILED")
 		get_tree().quit()
@@ -634,7 +635,7 @@ void fragment() {
 	column.add_child(quit_button)
 
 	var footer := Label.new()
-	footer.text = "ANDROID  •  EARLY ACCESS  •  v0.2"
+	footer.text = "EARLY ACCESS  •  BUILD 0.3.0  •  DEC 2026"
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	footer.add_theme_font_size_override("font_size", 10)
 	footer.add_theme_color_override("font_color", Color(1.0, 0.83, 0.76, 0.75))
