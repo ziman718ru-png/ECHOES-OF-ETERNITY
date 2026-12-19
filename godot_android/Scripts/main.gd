@@ -1,5 +1,7 @@
 extends Node3D
 
+# Final release rebuild: keeps the Android content pack synchronized with the latest menu and environment.
+
 const CONTENT_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck"
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 
