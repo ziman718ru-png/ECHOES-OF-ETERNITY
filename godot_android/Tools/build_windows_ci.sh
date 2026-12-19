@@ -15,6 +15,8 @@ docker run --rm \
     test "$("$GODOT" --version)" = "4.4.1.stable.official.49a5bc7b6"
 
     test -s Assets/StylizedTrees/tree_manifest.json
+    test -s Assets/Hands/PosableRightHand.glb
+    test -s Assets/Hands/hand_manifest.json
     test -s Assets/PolyHaven/asset_manifest.json
     test -s Assets/World/MedievalDirtPathTile.glb
 
@@ -30,9 +32,11 @@ docker run --rm \
     grep -F "STYLIZED_ASSETS_READY" build/windows/world.log
     grep -F "WORLD_SMOKE_TEST_OK" build/windows/world.log
 
-    echo "Checking PC controls, real imported models and task interface lifecycle..."
+    echo "Checking PC controls, imported hand, journal and automatic rewards..."
     "$GODOT" --headless --path . --quit-after 1200 -- --force-pc --smoke-pc 2>&1 | tee build/windows/pc-features.log
     grep -F "WINDOWS_PC_FEATURES_SMOKE_TEST_OK" build/windows/pc-features.log
+    grep -F "QUEST_REWARD_AUTO_GRANT_OK" build/windows/pc-features.log
+    grep -F "CC0_HAND_MODEL_READY" build/windows/pc-features.log
 
     echo "Checking quest and combat..."
     "$GODOT" --headless --path . --quit-after 900 -- --force-pc --smoke-quest 2>&1 | tee build/windows/quest.log
@@ -66,6 +70,9 @@ docker run --rm \
       "" \
       "3DAssets.dev — Medieval MMO Dirt Path Tile, CC0 1.0." \
       "https://3dassets.dev/assets/medieval-mmo-starter-realm-dirt-path-tile-aec68d8f" \
+      "" \
+      "Innerscene — Posable anatomical right hand, CC0 1.0." \
+      "https://www.innerscene.com/tools/library/3d-parts/posable-anatomical-right-hand-f6098b4f" \
       > build/windows/ASSET_CREDITS.txt
 
     ls -lh build/windows/*
