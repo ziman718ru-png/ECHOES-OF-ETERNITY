@@ -54,6 +54,9 @@ jobs:
           set -euo pipefail
           python Tools/download_polyhaven_assets.py
           python Tools/download_stylized_trees.py
+          python Tools/download_hand_model.py
+          test -s Assets/Hands/PosableRightHand.glb
+          test -s Assets/Hands/hand_manifest.json
           test -s Assets/PolyHaven/asset_manifest.json
           test -s Assets/StylizedTrees/tree_manifest.json
           test -s Assets/World/MedievalDirtPathTile.glb
