@@ -891,15 +891,18 @@ func _try_cached_content_or_fail(message: String) -> void:
 	_download_failed(message)
 
 func _download_failed(message: String) -> void:
+	# The APK already contains the complete base world. A failed optional
+	# content update must never trap the player in the menu or add retry buttons.
 	loading_active = false
 	if is_instance_valid(download_request):
 		download_request.queue_free()
-	loading_label.text = message
-	_set_menu_loading(false)
-	loading_bar.visible = false
-	var retry := _make_button("ПОВТОРИТЬ")
-	retry.pressed.connect(_begin_resource_download)
-	menu_column.add_child(retry)
+	download_request = null
+	push_warning("%s Запускается встроенная версия мира." % message)
+	loading_label.text = "Запуск встроенного мира…"
+	loading_bar.value = 100.0
+	await get_tree().process_frame
+	if not started:
+		await _start_world()
 
 func _start_world() -> void:
 	loading_active = false
