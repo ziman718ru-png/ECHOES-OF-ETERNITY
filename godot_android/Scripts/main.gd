@@ -2,7 +2,7 @@ extends Node3D
 
 # Final release rebuild: keeps the Android content pack synchronized with the latest menu and environment.
 
-const CONTENT_MANIFEST_URL := "https://raw.githubusercontent.com/ziman718ru-png/ECHOES-OF-ETERNITY/main/godot_android/content_manifest.json"
+const CONTENT_MANIFEST_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/content_manifest.json"
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
 const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
