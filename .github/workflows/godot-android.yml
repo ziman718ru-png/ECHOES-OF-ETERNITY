@@ -56,13 +56,36 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Download verified CC0 environment models
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 godot_android/Tools/download_stylized_trees.py
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          manifest_path = Path("godot_android/Assets/StylizedTrees/tree_manifest.json")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          trees = manifest.get("trees", [])
+          foliage = manifest.get("foliage", [])
+          assert len(trees) >= 2, f"Expected at least 2 tree models, got {len(trees)}"
+          assert len(foliage) >= 1, "No grass/foliage models were selected"
+          for entry in trees + foliage:
+              local = Path("godot_android") / entry.replace("res://", "")
+              assert local.is_file(), f"Missing environment model: {local}"
+          print(f"ASSET_MANIFEST_OK trees={len(trees)} foliage={len(foliage)}")
+          PY
+
       - name: Import project and validate scripts
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
+          test -s godot_android/Assets/UI/echoes_icon.svg
           godot --headless --editor --path godot_android --import --quit
-          godot --headless --path godot_android --quit-after 120 -- --smoke-world
+          godot --headless --path godot_android --quit-after 120 -- --smoke-world 2>&1 | tee build/world-smoke.log
+          grep -q "STYLIZED_ASSETS_READY" build/world-smoke.log
+          grep -q "WORLD_SMOKE_TEST_OK" build/world-smoke.log
           godot --headless --path godot_android --quit-after 120 -- --smoke-controls
           godot --headless --path godot_android --quit-after 120 -- --smoke-menu
 
