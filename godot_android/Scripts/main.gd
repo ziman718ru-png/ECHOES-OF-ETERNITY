@@ -42,6 +42,12 @@ func _ready() -> void:
 	_load_user_settings()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
+	# CI smoke test builds the actual 3D world and imports the bundled models.
+	if "--smoke-world" in OS.get_cmdline_user_args():
+		await _build_world()
+		print("WORLD_SMOKE_TEST_OK")
+		get_tree().quit()
+		return
 	_build_menu()
 
 func _load_user_settings() -> void:
