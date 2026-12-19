@@ -38,6 +38,17 @@ var _menu_spin_speeds: Array[float] = []
 var _menu_light: DirectionalLight3D
 var _menu_button_tweens: Dictionary = {}
 
+# Tutorial and first quest state.
+var tutorial_elapsed := 0.0
+var tutorial_seen := false
+var quest_started := false
+var quest_completed := false
+var player_hp := 200
+var player_weapon := "Сломанный меч"
+var player_damage := 25
+var enemies: Array[Dictionary] = []
+var attack_button: Button
+
 # Adaptive mobile quality controller.
 var _quality_timer := 0.0
 var _quality_frame_time := 0.0
@@ -79,6 +90,19 @@ func _ready() -> void:
 			print("GAMEPLAY_CONTROLS_SMOKE_TEST_OK")
 		else:
 			push_error("GAMEPLAY_CONTROLS_SMOKE_TEST_FAILED")
+		get_tree().quit()
+		return
+	if "--smoke-quest" in OS.get_cmdline_user_args():
+		await _build_world()
+		_build_hud()
+		started = true
+		_start_first_quest()
+		await get_tree().process_frame
+		var valid_quest := enemies.size() == 3 and player_hp == 200 and player_damage == 25
+		if valid_quest:
+			print("FIRST_QUEST_SMOKE_TEST_OK")
+		else:
+			push_error("FIRST_QUEST_SMOKE_TEST_FAILED")
 		get_tree().quit()
 		return
 	if "--smoke-menu" in OS.get_cmdline_user_args():
