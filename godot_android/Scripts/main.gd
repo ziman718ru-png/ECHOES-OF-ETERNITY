@@ -492,7 +492,7 @@ func _make_broadleaf_canopy_mesh() -> Mesh:
 func _make_pine_canopy_mesh() -> Mesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var levels := [Vector2(1.18, 0.85), Vector2(1.85, 0.68), Vector2(2.48, 0.48), Vector2(3.12, 0.05)]
+	var levels: Array[Vector2] = [Vector2(1.18, 0.85), Vector2(1.85, 0.68), Vector2(2.48, 0.48), Vector2(3.12, 0.05)]
 	var segments := 7
 	for level in range(levels.size() - 1):
 		var lower := levels[level]
