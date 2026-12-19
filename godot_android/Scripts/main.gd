@@ -92,6 +92,7 @@ var _sway_nodes: Array[Dictionary] = []
 var _sway_clock := 0.0
 var _task_tutorial_tween: Tween
 var _task_dialog_open := false
+var _combat_ui_refresh_timer := 0.0
 var _grass_sway_material: ShaderMaterial
 const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
@@ -1456,7 +1457,10 @@ func _update_quest_simulation(delta: float) -> void:
 			data["phase"] = phase
 			data["flying"] = flying
 			enemies[i] = data
-	_refresh_combat_ui()
+	_combat_ui_refresh_timer += delta
+	if _combat_ui_refresh_timer >= 0.2:
+		_combat_ui_refresh_timer = 0.0
+		_refresh_combat_ui()
 
 func _enemy_pulse_attack(enemy: Node3D) -> void:
 	_set_cube_telegraph(enemy, false)
@@ -1478,7 +1482,7 @@ func _show_task_tutorial() -> void:
 		return
 	_task_dialog_open = true
 	var shade := ColorRect.new()
-	shade.color = Color(0, 0, 0, 0.80)
+	shade.color = Color(0.015, 0.025, 0.04, 0.56)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud_layer.add_child(shade)
@@ -1511,7 +1515,7 @@ func _open_first_quest_menu() -> void:
 		return
 	_task_dialog_open = true
 	var shade := ColorRect.new()
-	shade.color = Color(0.01, 0.02, 0.04, 0.88)
+	shade.color = Color(0.015, 0.025, 0.04, 0.78)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_layer.add_child(shade)
 	var panel := PanelContainer.new()
@@ -1853,10 +1857,17 @@ func _begin_dodge() -> void:
 	if not started or dodge_cooldown > 0.0 or not is_instance_valid(player):
 		return
 	var stick := Vector2.ZERO
-	if is_instance_valid(joystick):
+	if OS.has_feature("pc"):
+		stick.y = float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
+		if stick.length() > 1.0:
+			stick = stick.normalized()
+	elif is_instance_valid(joystick):
 		stick = joystick.get("output")
 	if stick.length() > 0.15:
-		dodge_direction = player.global_transform.basis.x * stick.x - (-player.global_transform.basis.z) * stick.y
+		var right := player.global_transform.basis.x
+		var forward := -player.global_transform.basis.z
+		dodge_direction = right * stick.x + forward * stick.y
 	else:
 		dodge_direction = -player.global_transform.basis.z
 	dodge_direction.y = 0.0
