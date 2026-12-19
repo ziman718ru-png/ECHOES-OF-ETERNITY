@@ -71,8 +71,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p godot_android/build
-          godot --headless --path godot_android --export-debug "Android" godot_android/build/ECHOES_OF_ETERNITY.apk
-          godot --headless --path godot_android --export-pack "Android Content" godot_android/build/ECHOES_CONTENT.pck
+          godot --headless --path godot_android --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
+          godot --headless --path godot_android --export-pack "Android Content" build/ECHOES_CONTENT.pck
           test -s godot_android/build/ECHOES_OF_ETERNITY.apk
           test -s godot_android/build/ECHOES_CONTENT.pck
           sha256sum godot_android/build/ECHOES_OF_ETERNITY.apk godot_android/build/ECHOES_CONTENT.pck
