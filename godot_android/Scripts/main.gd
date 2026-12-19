@@ -495,8 +495,8 @@ func _make_pine_canopy_mesh() -> Mesh:
 	var levels: Array[Vector2] = [Vector2(1.18, 0.85), Vector2(1.85, 0.68), Vector2(2.48, 0.48), Vector2(3.12, 0.05)]
 	var segments := 7
 	for level in range(levels.size() - 1):
-		var lower := levels[level]
-		var upper := levels[level + 1]
+		var lower: Vector2 = levels[level]
+		var upper: Vector2 = levels[level + 1]
 		for i in range(segments):
 			var a0 := TAU * float(i) / float(segments)
 			var a1 := TAU * float(i + 1) / float(segments)
