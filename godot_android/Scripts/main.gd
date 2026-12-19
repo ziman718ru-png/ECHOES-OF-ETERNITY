@@ -58,13 +58,14 @@ func _on_motion_smoothing_toggled(enabled: bool) -> void:
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	viewport.scaling_3d_scale = 1.0
+	viewport.scaling_3d_scale = 0.85
 	RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
 	Engine.max_fps = 60
 	# The current prototype has no physics bodies; 30 Hz avoids unused CPU work.
 	Engine.physics_ticks_per_second = 30
-	# Do not enable occlusion culling without baked occluders; open forest scenes
-	# benefit more from visibility ranges and camera clipping.
+	# Compatibility renderer performs automatic frustum culling. Godot's GPU
+	# occlusion culling is not available in this renderer, so distant forest
+	# geometry uses conservative visibility ranges instead.
 
 func _process(delta: float) -> void:
 	if loading_active and is_instance_valid(download_request):
@@ -98,29 +99,29 @@ func _update_dynamic_quality(delta: float) -> void:
 	_quality_timer += delta
 	_quality_frame_time += delta
 	_quality_frames += 1
-	if _quality_timer < 1.5:
+	if _quality_timer < 1.0:
 		return
 	var measured_fps := float(_quality_frames) / maxf(_quality_frame_time, 0.001)
 	_quality_timer = 0.0
 	_quality_frame_time = 0.0
 	_quality_frames = 0
-	if measured_fps < 42.0:
+	if measured_fps < 48.0:
 		_slow_samples += 1
 		_good_samples = 0
 		if _slow_samples >= 2:
-			if _render_scale > 0.74:
-				_render_scale = maxf(0.74, _render_scale - 0.08)
+			if _render_scale > 0.60:
+				_render_scale = maxf(0.60, _render_scale - 0.10)
 				get_viewport().scaling_3d_scale = _render_scale
 			elif is_instance_valid(_sun_light) and _sun_light.shadow_enabled:
 				# Keep full shadows on capable phones; disable them only as a last resort.
 				_sun_light.shadow_enabled = false
 			_slow_samples = 0
-	elif measured_fps > 56.0:
+	elif measured_fps > 57.0:
 		_good_samples += 1
 		_slow_samples = 0
-		if _good_samples >= 6:
-			if _render_scale < 0.999:
-				_render_scale = minf(1.0, _render_scale + 0.04)
+		if _good_samples >= 5:
+			if _render_scale < 0.90:
+				_render_scale = minf(0.90, _render_scale + 0.025)
 				get_viewport().scaling_3d_scale = _render_scale
 			elif is_instance_valid(_sun_light) and not _sun_light.shadow_enabled:
 				_sun_light.shadow_enabled = true
@@ -316,13 +317,16 @@ func _build_world() -> void:
 	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
 	_sun_light.light_energy = 1.15
 	_sun_light.shadow_enabled = true
+	_sun_light.directional_shadow_max_distance = 28.0
+	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
 	_add_box("Forest floor", Vector3(0, -0.35, 0), Vector3(70, 0.6, 70), Color(0.12, 0.22, 0.15))
 	_add_box("Ancient path", Vector3(0, -0.02, -5), Vector3(5, 0.12, 28), Color(0.34, 0.29, 0.22))
-	var has_detailed_forest: bool = await _add_polyhaven_models()
-	if not has_detailed_forest:
-		_add_fallback_forest()
+	# Batched low-cost forest is always present; a small number of detailed
+	# foreground assets add visual variety without flooding mobile draw calls.
+	_add_fallback_forest()
+	await _add_polyhaven_models()
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
@@ -530,7 +534,7 @@ func _add_polyhaven_models() -> bool:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
 	if not tree_scenes.is_empty():
-		for i in range(6):
+		for i in range(3):
 			var instance := tree_scenes[rng.randi_range(0, tree_scenes.size() - 1)].instantiate()
 			var x := rng.randf_range(-25.0, 25.0)
 			var z := rng.randf_range(-25.0, 20.0)
@@ -539,26 +543,28 @@ func _add_polyhaven_models() -> bool:
 			instance.position = Vector3(x, 0.0, z)
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			instance.scale = Vector3.ONE * rng.randf_range(0.85, 1.2)
-			_add_world_instance(instance, 46.0)
+			_add_world_instance(instance, 34.0)
 			# Spread scene instantiation across frames to avoid a single large hitch.
 			await get_tree().process_frame
 	if not rock_scenes.is_empty():
-		for i in range(7):
+		for i in range(4):
 			var instance := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
 			instance.position = Vector3(rng.randf_range(-27.0, 27.0), 0.0, rng.randf_range(-25.0, 23.0))
 			instance.rotation.y = rng.randf_range(0.0, TAU)
 			instance.scale = Vector3.ONE * rng.randf_range(0.55, 1.25)
-			_add_world_instance(instance, 38.0)
+			_add_world_instance(instance, 28.0)
 			await get_tree().process_frame
 	return not tree_scenes.is_empty()
 
 func _add_world_instance(instance: Node3D, visible_distance: float) -> void:
 	if instance is GeometryInstance3D:
 		var root_geometry := instance as GeometryInstance3D
+		root_geometry.visibility_range_begin = 2.0
 		root_geometry.visibility_range_end = visible_distance
 		root_geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	for node in instance.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := node as GeometryInstance3D
+		geometry.visibility_range_begin = 2.0
 		geometry.visibility_range_end = visible_distance
 		geometry.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(instance)
