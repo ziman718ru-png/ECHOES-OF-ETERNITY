@@ -1214,7 +1214,7 @@ func _retry_single_content_download(reason: String) -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
 
 	await get_tree().create_timer(DOWNLOAD_RETRY_DELAY * float(attempt_number)).timeout
-	if loading_active and not started:
+	if loading_active:
 		_start_single_content_download()
 
 func _try_cached_content_or_fail(message: String) -> void:
