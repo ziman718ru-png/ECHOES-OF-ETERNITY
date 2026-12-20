@@ -1410,68 +1410,154 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 
 
 func _create_fist_visual() -> void:
-	# Simple stylized first-person fist. No external weapon model is used.
+	# Lightweight procedural fantasy sword and first-person hand. Built from
+	# primitive meshes so the Android APK needs no external model download.
 	_fist_visual = Node3D.new()
-	_fist_visual.name = "FirstPersonFist"
+	_fist_visual.name = "FirstPersonSword"
 	_fist_visual.position = _fist_visual_home
 	camera.add_child(_fist_visual)
-	var forearm := MeshInstance3D.new()
-	var forearm_mesh := CapsuleMesh.new()
-	forearm_mesh.radius = 0.135
-	forearm_mesh.height = 0.48
-	forearm.mesh = forearm_mesh
-	forearm.position = Vector3(0.0, -0.10, 0.18)
-	forearm.rotation_degrees.x = -18.0
-	forearm.material_override = _material(Color(0.36, 0.25, 0.22))
-	_fist_visual.add_child(forearm)
+
+	var arm := MeshInstance3D.new()
+	var arm_mesh := CapsuleMesh.new()
+	arm_mesh.radius = 0.135
+	arm_mesh.height = 0.58
+	arm.mesh = arm_mesh
+	arm.position = Vector3(0.0, -0.15, 0.24)
+	arm.rotation_degrees.x = -20.0
+	arm.material_override = _material(Color(0.20, 0.24, 0.31))
+	_fist_visual.add_child(arm)
+
+	var cuff := MeshInstance3D.new()
+	var cuff_mesh := CylinderMesh.new()
+	cuff_mesh.top_radius = 0.15
+	cuff_mesh.bottom_radius = 0.15
+	cuff_mesh.height = 0.12
+	cuff.mesh = cuff_mesh
+	cuff.position = Vector3(0.0, -0.015, 0.055)
+	cuff.rotation_degrees.x = -20.0
+	cuff.material_override = _material(Color(0.66, 0.48, 0.25), true)
+	_fist_visual.add_child(cuff)
+
 	var palm := MeshInstance3D.new()
 	var palm_mesh := SphereMesh.new()
-	palm_mesh.radius = 0.19
-	palm_mesh.height = 0.30
+	palm_mesh.radius = 0.16
+	palm_mesh.height = 0.25
 	palm.mesh = palm_mesh
-	palm.position = Vector3(0.0, 0.12, -0.10)
-	palm.scale = Vector3(1.0, 0.86, 0.82)
-	palm.material_override = _material(Color(0.72, 0.49, 0.38))
+	palm.position = Vector3(0.0, 0.06, -0.12)
+	palm.scale = Vector3(0.92, 0.82, 0.72)
+	palm.material_override = _material(Color(0.66, 0.43, 0.34))
 	_fist_visual.add_child(palm)
-	for i in range(4):
-		var knuckle := MeshInstance3D.new()
-		var knuckle_mesh := SphereMesh.new()
-		knuckle_mesh.radius = 0.052
-		knuckle_mesh.height = 0.09
-		knuckle.mesh = knuckle_mesh
-		knuckle.position = Vector3(-0.115 + float(i) * 0.077, 0.22, -0.20)
-		knuckle.material_override = _material(Color(0.81, 0.59, 0.46))
-		_fist_visual.add_child(knuckle)
-	# Four curled fingers give the fist a more anatomical silhouette.
+
+	# Curled fingers and thumb visibly wrap around the grip.
 	for i in range(4):
 		var finger := MeshInstance3D.new()
 		var finger_mesh := CapsuleMesh.new()
-		finger_mesh.radius = 0.038
-		finger_mesh.height = 0.17
+		finger_mesh.radius = 0.035
+		finger_mesh.height = 0.19
 		finger.mesh = finger_mesh
-		finger.position = Vector3(-0.115 + float(i) * 0.077, 0.155, -0.245)
-		finger.rotation_degrees.x = 68.0
-		finger.material_override = _material(Color(0.76, 0.53, 0.42))
+		finger.position = Vector3(-0.105 + float(i) * 0.07, 0.105, -0.235)
+		finger.rotation_degrees.x = 62.0
+		finger.material_override = _material(Color(0.74, 0.51, 0.40))
 		_fist_visual.add_child(finger)
-	var wrist_band := MeshInstance3D.new()
-	var wrist_mesh := CylinderMesh.new()
-	wrist_mesh.top_radius = 0.137
-	wrist_mesh.bottom_radius = 0.137
-	wrist_mesh.height = 0.065
-	wrist_band.mesh = wrist_mesh
-	wrist_band.position = Vector3(0.0, -0.19, 0.20)
-	wrist_band.rotation_degrees.x = -18.0
-	wrist_band.material_override = _material(Color(0.18, 0.20, 0.24))
-	_fist_visual.add_child(wrist_band)
 	var thumb := MeshInstance3D.new()
 	var thumb_mesh := CapsuleMesh.new()
-	thumb_mesh.radius = 0.065
+	thumb_mesh.radius = 0.052
 	thumb_mesh.height = 0.20
 	thumb.mesh = thumb_mesh
-	thumb.position = Vector3(0.17, 0.07, -0.10)
-	thumb.rotation_degrees.z = -55.0
-	thumb.material_override = _material(Color(0.72, 0.49, 0.38))
+	thumb.position = Vector3(0.145, 0.015, -0.14)
+	thumb.rotation_degrees = Vector3(12.0, 0.0, -48.0)
+	thumb.material_override = _material(Color(0.74, 0.51, 0.40))
 	_fist_visual.add_child(thumb)
+
+	# Grip, pommel and crossguard.
+	var grip := MeshInstance3D.new()
+	var grip_mesh := CylinderMesh.new()
+	grip_mesh.top_radius = 0.052
+	grip_mesh.bottom_radius = 0.052
+	grip_mesh.height = 0.48
+	grip.mesh = grip_mesh
+	grip.position = Vector3(0.0, 0.18, -0.49)
+	grip.rotation_degrees.x = -8.0
+	grip.material_override = _material(Color(0.20, 0.12, 0.09))
+	_fist_visual.add_child(grip)
+	var pommel := MeshInstance3D.new()
+	var pommel_mesh := SphereMesh.new()
+	pommel_mesh.radius = 0.085
+	pommel_mesh.height = 0.13
+	pommel.mesh = pommel_mesh
+	pommel.position = Vector3(0.0, 0.18, -0.75)
+	pommel.material_override = _material(Color(0.76, 0.55, 0.28), true)
+	_fist_visual.add_child(pommel)
+	var guard := MeshInstance3D.new()
+	var guard_mesh := BoxMesh.new()
+	guard_mesh.size = Vector3(0.46, 0.075, 0.12)
+	guard.mesh = guard_mesh
+	guard.position = Vector3(0.0, 0.18, -0.76)
+	guard.rotation_degrees.z = -7.0
+	guard.material_override = _material(Color(0.78, 0.59, 0.30), true)
+	_fist_visual.add_child(guard)
+
+	# Faceted steel blade with a bright central fuller and pointed silhouette.
+	var blade := MeshInstance3D.new()
+	var blade_mesh := BoxMesh.new()
+	blade_mesh.size = Vector3(0.17, 0.075, 1.18)
+	blade.mesh = blade_mesh
+	blade.position = Vector3(0.0, 0.18, -1.38)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.64, 0.78, 0.88)
+	steel.metallic = 0.82
+	steel.roughness = 0.24
+	blade.material_override = steel
+	_fist_visual.add_child(blade)
+	var fuller := MeshInstance3D.new()
+	var fuller_mesh := BoxMesh.new()
+	fuller_mesh.size = Vector3(0.035, 0.012, 0.91)
+	fuller.mesh = fuller_mesh
+	fuller.position = Vector3(0.0, 0.224, -1.37)
+	fuller.material_override = _material(Color(0.30, 0.78, 1.0), true)
+	_fist_visual.add_child(fuller)
+	var tip := MeshInstance3D.new()
+	var tip_mesh := PrismMesh.new()
+	tip_mesh.size = Vector3(0.17, 0.075, 0.24)
+	tip.mesh = tip_mesh
+	tip.position = Vector3(0.0, 0.18, -2.08)
+	tip.rotation_degrees.y = 90.0
+	tip.material_override = steel
+	_fist_visual.add_child(tip)
+	var rune := MeshInstance3D.new()
+	var rune_mesh := BoxMesh.new()
+	rune_mesh.size = Vector3(0.075, 0.018, 0.11)
+	rune.mesh = rune_mesh
+	rune.position = Vector3(0.0, 0.228, -1.02)
+	rune.material_override = _material(Color(0.30, 0.88, 1.0), true)
+	_fist_visual.add_child(rune)
+
+func _spawn_sword_trail(stage: int) -> void:
+	if not is_instance_valid(camera):
+		return
+	var trail := MeshInstance3D.new()
+	trail.name = "SwordArcEffect"
+	var arc := TorusMesh.new()
+	arc.inner_radius = 0.52
+	arc.outer_radius = 0.60
+	arc.rings = 5
+	arc.ring_segments = 20
+	trail.mesh = arc
+	trail.position = Vector3(0.0, -0.18, -2.05)
+	trail.rotation = Vector3(deg_to_rad(62.0), 0.0, deg_to_rad(-22.0 if stage == 1 else (22.0 if stage == 2 else 0.0)))
+	trail.scale = Vector3(0.18, 0.72, 0.18)
+	var arc_material := StandardMaterial3D.new()
+	arc_material.albedo_color = Color(0.30, 0.82, 1.0, 0.78)
+	arc_material.emission_enabled = true
+	arc_material.emission = Color(0.22, 0.72, 1.0)
+	arc_material.emission_energy_multiplier = 1.8
+	arc_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail.material_override = arc_material
+	camera.add_child(trail)
+	var arc_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	arc_tween.tween_property(trail, "scale", Vector3(1.0, 1.05, 0.24), 0.11)
+	arc_tween.parallel().tween_property(arc_material, "albedo_color", Color(0.30, 0.82, 1.0, 0.0), 0.19)
+	arc_tween.tween_callback(trail.queue_free)
 
 func _update_combat_timers(delta: float) -> void:
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
@@ -1635,7 +1721,7 @@ func _open_first_quest_menu() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	right.add_child(title)
 	var description := Label.new()
-	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы освоить цепочку безоружных ударов.\n\nНаграда: мастерство комбо — более сильный завершающий удар."
+	description.text = "Три оживших куба появились у древнего пути. Победи их, чтобы освоить цепочку ударов клинком.\n\nНаграда: мастерство комбо — более сильный завершающий удар."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(description)
 	var accept := Button.new()
@@ -1665,7 +1751,7 @@ func _start_first_quest() -> void:
 	if quest_started:
 		return
 	quest_started = true
-	player_style = "Безоружная техника"
+	player_style = "Клинок странника"
 	player_damage = 25
 	combo_stage = 0
 	combo_window_timer = 0.0
@@ -1769,15 +1855,16 @@ func _player_attack() -> void:
 		return
 	combo_stage = mini(combo_stage + 1, 3) if combo_window_timer > 0.0 else 1
 	combo_window_timer = 0.88
-	attack_cooldown = 0.26
+	attack_cooldown = 0.34 if combo_stage < 3 else 0.48
 	var combo_damage := [player_damage, int(float(player_damage) * 1.28), int(float(player_damage) * 1.72)]
 	var damage := int(combo_damage[combo_stage - 1])
 	_play_combo_animation(combo_stage)
+	_spawn_sword_trail(combo_stage)
 	if is_instance_valid(combo_status_label):
 		combo_status_label.text = "КОМБО  ×%d  ·  %d" % [combo_stage, damage]
 	var target_index := _find_combo_target()
 	if target_index < 0:
-		_show_message("Подойди ближе и наведи взгляд на куб.")
+		_show_message("Подойди ближе и направь клинок на хранителя.")
 		return
 	_apply_enemy_damage(target_index, damage)
 
@@ -1786,12 +1873,13 @@ func _play_combo_animation(stage: int) -> void:
 		if _attack_tween != null and _attack_tween.is_running():
 			_attack_tween.kill()
 		_attack_tween = create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		var side := -0.14 if stage == 1 else (0.14 if stage == 2 else 0.0)
-		var rotation_amount := -14.0 if stage == 1 else (14.0 if stage == 2 else 0.0)
-		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home + Vector3(side, 0.10, -0.36), 0.075)
-		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3(deg_to_rad(-12.0), deg_to_rad(rotation_amount), deg_to_rad(-rotation_amount)), 0.075)
-		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home, 0.18)
-		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3.ZERO, 0.18)
+		var side := -0.18 if stage == 1 else (0.18 if stage == 2 else 0.0)
+		var rotation_amount := -30.0 if stage == 1 else (30.0 if stage == 2 else 0.0)
+		var lift := 0.12 if stage == 3 else 0.04
+		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home + Vector3(side, lift, -0.48), 0.095)
+		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3(deg_to_rad(-18.0 if stage == 3 else -8.0), deg_to_rad(rotation_amount), deg_to_rad(-rotation_amount * 0.7)), 0.095)
+		_attack_tween.tween_property(_fist_visual, "position", _fist_visual_home, 0.20)
+		_attack_tween.parallel().tween_property(_fist_visual, "rotation", Vector3.ZERO, 0.20)
 	_play_ui_sound("confirm")
 
 func _play_cube_death(enemy: Node3D, enemy_index: int) -> void:
@@ -1942,7 +2030,7 @@ func _complete_first_quest() -> void:
 		return
 	quest_completed = true
 	_grant_quest_rewards()
-	player_style = "Мастерство комбо"
+	player_style = "Мастерство клинка"
 	player_damage = 32
 	combo_stage = 0
 	combo_window_timer = 0.0
@@ -2107,7 +2195,7 @@ func _build_hud() -> void:
 	joystick.z_index = 10
 	root.add_child(joystick)
 
-	attack_button = _make_button("ИМПУЛЬС")
+	attack_button = _make_button("УДАР КЛИНКОМ")
 	attack_button.custom_minimum_size = Vector2(146.0, 82.0)
 	attack_button.anchor_left = 1.0
 	attack_button.anchor_right = 1.0
@@ -2165,7 +2253,7 @@ func _build_hud() -> void:
 		dodge_button.hide()
 		pause_button.hide()
 		var controls_hint := Label.new()
-		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   ЛКМ / F — атака   •   SPACE — рывок   •   P — пауза   •   CTRL — курсор"
+		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   ЛКМ / F — удар клинком   •   SPACE — рывок   •   P — пауза   •   CTRL — курсор"
 		controls_hint.anchor_left = 0.5
 		controls_hint.anchor_right = 0.5
 		controls_hint.anchor_top = 1.0
@@ -2251,7 +2339,7 @@ func _build_quest_journal(root: Control) -> void:
 	quest_row.pressed.connect(_refresh_quest_journal)
 	left_content.add_child(quest_row)
 	var left_hint := Label.new()
-	left_hint.text = "Текущая глава\nПуть странника"
+	left_hint.text = "Текущая глава\nПуть клинка"
 	left_hint.add_theme_color_override("font_color", Color(0.68, 0.70, 0.73))
 	left_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	left_content.add_child(left_hint)
@@ -2336,7 +2424,7 @@ func _refresh_quest_journal() -> void:
 	if not is_instance_valid(quest_title_label):
 		return
 	quest_title_label.text = "Пробуждение древних"
-	quest_description_label.text = "У древнего пути пробудились три хранителя. Исследуй поляну, одолей существ и открой мастерство комбо."
+	quest_description_label.text = "У древнего пути пробудились три хранителя. Исследуй поляну, одолей существ и открой мастерство клинка."
 	quest_progress_bar.max_value = 3
 	quest_progress_bar.value = quest_kills
 	if quest_completed:
