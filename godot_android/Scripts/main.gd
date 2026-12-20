@@ -2031,7 +2031,7 @@ func _build_world() -> void:
 	var imported_forest_ready := await _add_polyhaven_models()
 	if not imported_forest_ready:
 		_add_fallback_forest()
-	_add_grass_detail()
+	# _add_terrain_and_path() already creates the grass batch; do not duplicate it.
 	print("BASE_ENVIRONMENT_READY imported_trees=", imported_forest_ready, " grass_instances=", 740 if _is_pc_build() else 620)
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
@@ -3820,7 +3820,10 @@ func _add_polyhaven_models() -> bool:
 func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: String) -> void:
 	# Imported trees and rocks receive simple physics proxies; foliage remains decorative.
 	var near_distance := 13.0 if lod_type == "foliage" else LOD_NEAR_DISTANCE
-	_set_geometry_visibility(instance, 1.5, near_distance)
+	# Keep imported tree meshes and their downloaded materials visible at every
+	# distance. The old primitive sphere/cylinder proxy caused obvious pop-outs.
+	var detailed_tree_distance := visible_distance if lod_type == "tree" else near_distance
+	_set_geometry_visibility(instance, 1.5, detailed_tree_distance)
 	if lod_type == "tree" or lod_type == "rock":
 		var hit_body := StaticBody3D.new()
 		var hit_shape := CollisionShape3D.new()
@@ -3840,10 +3843,11 @@ func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: St
 	add_child(instance)
 	if lod_type == "tree" or lod_type == "foliage":
 		_sway_nodes.append({"node": instance, "origin": instance.rotation, "phase": float(_sway_nodes.size()) * 1.71, "kind": lod_type})
-	var lod := _make_mobile_lod_proxy(lod_type)
-	lod.transform = instance.transform
-	_set_geometry_visibility(lod, near_distance, visible_distance)
-	add_child(lod)
+	if lod_type != "tree":
+		var lod := _make_mobile_lod_proxy(lod_type)
+		lod.transform = instance.transform
+		_set_geometry_visibility(lod, near_distance, visible_distance)
+		add_child(lod)
 
 func _set_geometry_visibility(root: Node3D, near_distance: float, far_distance: float) -> void:
 	if root is GeometryInstance3D:
