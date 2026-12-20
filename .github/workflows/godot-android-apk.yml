@@ -228,12 +228,19 @@ jobs:
           source_commit = os.environ["GITHUB_SHA"]
           content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
           content_bytes = content_path.read_bytes()
+          content_sha256 = hashlib.sha256(content_bytes).hexdigest()
+          # Content-addressed asset names are immutable: an in-progress client
+          # that already fetched an older manifest can finish downloading its
+          # exact PCK even while a newer build is being published.
+          asset_name = f"ECHOES_CONTENT_{content_sha256[:16]}.pck"
+          asset_path = Path("build-output") / asset_name
+          asset_path.write_bytes(content_bytes)
           manifest = {
               "version": source_commit,
               "commit": source_commit,
-              "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck",
+              "url": f"https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/{asset_name}",
               "size_bytes": len(content_bytes),
-              "sha256": hashlib.sha256(content_bytes).hexdigest(),
+              "sha256": content_sha256,
               "range_download": True,
               "project": "godot_android",
               "built_platforms": ["android", "windows"]
@@ -248,13 +255,17 @@ jobs:
           from pathlib import Path
           manifest = json.loads(Path("build-output/content_manifest.json").read_text(encoding="utf-8"))
           content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
+          asset_name = Path(manifest["url"]).name
+          asset_path = Path("build-output") / asset_name
           assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
           assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
           assert content_path.is_file(), "Shared content pack is missing"
-          assert manifest["size_bytes"] == content_path.stat().st_size, "Content size mismatch"
-          assert manifest["sha256"] == hashlib.sha256(content_path.read_bytes()).hexdigest(), "Content SHA-256 mismatch"
+          assert asset_path.is_file(), "Immutable shared content asset is missing"
+          assert manifest["size_bytes"] == content_path.stat().st_size == asset_path.stat().st_size, "Content size mismatch"
+          assert manifest["sha256"] == hashlib.sha256(content_path.read_bytes()).hexdigest(), "Source content SHA-256 mismatch"
+          assert manifest["sha256"] == hashlib.sha256(asset_path.read_bytes()).hexdigest(), "Published asset SHA-256 mismatch"
           assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
-          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"], manifest["size_bytes"], manifest["sha256"])
+          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"], manifest["size_bytes"], manifest["sha256"], asset_name)
           PY
           cat > build-output/BUILD_INFO.txt <<EOF
           Source commit: $GITHUB_SHA
@@ -268,10 +279,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          CONTENT_ASSET="$(python3 -c 'import json; print(json.load(open("build-output/content_manifest.json", encoding="utf-8"))["url"].rsplit("/", 1)[-1])')"
+          test -s "build-output/$CONTENT_ASSET"
           if gh release view android-content >/dev/null 2>&1; then
-            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck build-output/content_manifest.json --clobber
+            # Upload the immutable PCK first, then switch the manifest to it.
+            # Older clients remain pointed at their still-valid previous asset.
+            gh release upload android-content "build-output/$CONTENT_ASSET" build-output/content_manifest.json --clobber
           else
-            gh release create android-content godot_android/build/ECHOES_CONTENT.pck build-output/content_manifest.json \
+            gh release create android-content "build-output/$CONTENT_ASSET" build-output/content_manifest.json \
               --target "$GITHUB_SHA" \
               --title "ECHOES OF ETERNITY - Shared game content" \
               --notes "Shared game resources built from the same commit as the Android APK and Windows PC build."
