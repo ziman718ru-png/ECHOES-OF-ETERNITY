@@ -263,7 +263,7 @@ jobs:
           if gh release view android-content >/dev/null 2>&1; then
             gh release upload android-content godot_android/build/ECHOES_CONTENT.pck build-output/content_manifest.json --clobber
           else
-            gh release create android-content godot_android/build/ECHOES_CONTENT.pck godot_android/build/content_manifest.json \
+            gh release create android-content godot_android/build/ECHOES_CONTENT.pck build-output/content_manifest.json \
               --target "$GITHUB_SHA" \
               --title "ECHOES OF ETERNITY - Shared game content" \
               --notes "Shared game resources built from the same commit as the Android APK and Windows PC build."
