@@ -6,10 +6,10 @@ const CONTENT_MANIFEST_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERN
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
 const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
-const PARALLEL_DOWNLOAD_STREAMS := 4
+const PARALLEL_DOWNLOAD_STREAMS := 6
 const DOWNLOAD_RANGE_MIN_SIZE := 8 * 1024 * 1024
 const DOWNLOAD_CHUNK_RETRIES := 2
-const DOWNLOAD_BUFFER_SIZE := 256 * 1024
+const DOWNLOAD_BUFFER_SIZE := 512 * 1024
 
 var player: Node3D
 var camera: Camera3D
@@ -1491,7 +1491,7 @@ func _start_parallel_content_download() -> void:
 	var version_tag := _pending_content_version.substr(0, 16)
 	var chunk_count := mini(
 		PARALLEL_DOWNLOAD_STREAMS,
-		maxi(2, int(ceil(float(_pending_content_size_bytes) / float(12 * 1024 * 1024))))
+		maxi(2, int(ceil(float(_pending_content_size_bytes) / float(8 * 1024 * 1024))))
 	)
 	_parallel_download_chunks.clear()
 
