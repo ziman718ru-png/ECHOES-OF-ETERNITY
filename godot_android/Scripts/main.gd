@@ -600,27 +600,6 @@ func _safe_http_request(value: Variant) -> HTTPRequest:
 		return null
 	return value as HTTPRequest
 
-func _set_menu_loading(active: bool) -> void:
-	if not is_instance_valid(menu_column):
-		return
-	for child in menu_column.get_children():
-		if child == loading_label or child == loading_bar:
-			child.visible = active
-		else:
-			child.visible = not active
-	if is_instance_valid(loading_stats_panel):
-		loading_stats_panel.visible = active
-	if active:
-		loading_label.text = "ПРОВЕРКА ОБНОВЛЕНИЙ…"
-		loading_bar.value = 0.0
-		_reset_loading_metrics()
-		if is_instance_valid(loading_details_label):
-			loading_details_label.text = "ПОДКЛЮЧЕНИЕ К СЕРВЕРУ РЕСУРСОВ"
-		if is_instance_valid(loading_speed_label):
-			loading_speed_label.text = "СКОРОСТЬ: 0,00 МБ/с"
-		if is_instance_valid(loading_eta_label):
-			loading_eta_label.text = "ОСТАЛОСЬ: —"
-
 func _reset_loading_metrics() -> void:
 	_loading_last_sample_bytes = 0
 	_loading_last_sample_time = float(Time.get_ticks_msec()) / 1000.0
