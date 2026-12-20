@@ -627,13 +627,16 @@ void fragment() {
 	clouds *= 0.44;
 	color = mix(color, vec3(1.0, 0.84, 0.64), clouds);
 
-	float distant_peak = exp(-pow((uv.x - 0.61) * 7.5, 2.0)) * 0.115;
-	distant_peak += exp(-pow((uv.x - 0.69) * 7.0, 2.0)) * 0.195;
-	distant_peak += exp(-pow((uv.x - 0.77) * 8.5, 2.0)) * 0.145;
-	distant_peak += exp(-pow((uv.x - 0.84) * 10.0, 2.0)) * 0.075;
-	float ridge_detail = (fbm(vec2(uv.x * 18.0, 3.2)) - 0.5) * 0.092;
-	ridge_detail += (fbm(vec2(uv.x * 37.0, 6.4)) - 0.5) * 0.032;
-	float mountain_ridge = 0.440 - distant_peak + ridge_detail;
+	float massif = exp(-pow((uv.x - 0.70) * 4.4, 2.0)) * 0.085;
+	float sharp_peaks = max(0.0, 0.075 - abs(uv.x - 0.60) * 2.5);
+	sharp_peaks = max(sharp_peaks, max(0.0, 0.145 - abs(uv.x - 0.665) * 3.0));
+	sharp_peaks = max(sharp_peaks, max(0.0, 0.175 - abs(uv.x - 0.725) * 3.5));
+	sharp_peaks = max(sharp_peaks, max(0.0, 0.135 - abs(uv.x - 0.790) * 3.1));
+	sharp_peaks = max(sharp_peaks, max(0.0, 0.075 - abs(uv.x - 0.845) * 2.5));
+	float ridge_detail = (fbm(vec2(uv.x * 18.0, 3.2)) - 0.5) * 0.060;
+	ridge_detail += (fbm(vec2(uv.x * 37.0, 6.4)) - 0.5) * 0.024;
+	ridge_detail += (noise2(vec2(uv.x * 54.0, 2.7)) - 0.5) * 0.016;
+	float mountain_ridge = 0.440 - massif - sharp_peaks + ridge_detail;
 	float mountain_mask = smoothstep(mountain_ridge - 0.004, mountain_ridge + 0.004, uv.y);
 	vec3 mountain_color = mix(vec3(0.91, 0.29, 0.31), vec3(0.65, 0.18, 0.34), smoothstep(0.24, 0.64, uv.y));
 	color = mix(color, mountain_color, mountain_mask);
