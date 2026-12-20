@@ -5,6 +5,7 @@ extends Node3D
 const CONTENT_MANIFEST_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/content_manifest.json"
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
+const CONTENT_BACKUP_PATH := "user://downloads/ECHOES_CONTENT.pck.previous"
 const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
 const PARALLEL_DOWNLOAD_STREAMS := 2
 const DOWNLOAD_RANGE_MIN_SIZE := 8 * 1024 * 1024
@@ -1411,9 +1412,23 @@ func _update_loading_progress() -> void:
 
 	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: %.2f МБ/с" % speed_megabytes
 
+func _recover_previous_content_backup() -> void:
+	if not FileAccess.file_exists(CONTENT_BACKUP_PATH):
+		return
+	var backup_absolute := ProjectSettings.globalize_path(CONTENT_BACKUP_PATH)
+	var destination_absolute := ProjectSettings.globalize_path(CONTENT_PATH)
+	if not FileAccess.file_exists(CONTENT_PATH):
+		var restore_error := DirAccess.rename_absolute(backup_absolute, destination_absolute)
+		if restore_error != OK:
+			push_warning("Could not restore the previous content pack: %s" % error_string(restore_error))
+	else:
+		# The new destination was hash-verified before the atomic rename.
+		DirAccess.remove_absolute(backup_absolute)
+
 func _begin_resource_download() -> void:
 	if loading_active:
 		return
+	_recover_previous_content_backup()
 	loading_active = true
 	_loading_tracks_file_download = false
 	_single_download_attempts = 0
@@ -1461,13 +1476,7 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 	_pending_content_url = remote_url
 	_pending_content_size_bytes = int(parsed.get("size_bytes", 0))
 	_pending_content_sha256 = str(parsed.get("sha256", "")).strip_edges().to_lower()
-	var saved_version := ""
-	if FileAccess.file_exists(CONTENT_VERSION_PATH):
-		var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.READ)
-		if version_file != null:
-			saved_version = version_file.get_as_text().strip_edges()
-			version_file.close()
-	if saved_version == remote_version and FileAccess.file_exists(CONTENT_PATH):
+	if FileAccess.file_exists(CONTENT_PATH):
 		var cached_file := FileAccess.open(CONTENT_PATH, FileAccess.READ)
 		var cached_size := cached_file.get_length() if cached_file != null else -1
 		if cached_file != null:
@@ -1479,6 +1488,10 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 			var cached_sha256 := FileAccess.get_sha256(ProjectSettings.globalize_path(CONTENT_PATH)).to_lower()
 			cache_matches_manifest = cached_sha256 == _pending_content_sha256
 		if cache_matches_manifest and ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+			var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.WRITE)
+			if version_file != null:
+				version_file.store_string(remote_version)
+				version_file.close()
 			loading_bar.value = 100.0
 			loading_label.text = "РЕСУРСЫ УЖЕ ОБНОВЛЕНЫ"
 			loading_details_label.text = "ПАКЕТ ПРОВЕРЕН И СОХРАНЁН НА УСТРОЙСТВЕ"
@@ -1812,6 +1825,8 @@ func _on_content_downloaded(result: int, response_code: int, _headers: PackedStr
 		return
 
 	var temporary := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
+	var destination := ProjectSettings.globalize_path(CONTENT_PATH)
+	var backup := ProjectSettings.globalize_path(CONTENT_BACKUP_PATH)
 	var downloaded_file := FileAccess.open(CONTENT_TEMP_PATH, FileAccess.READ)
 	var actual_size := downloaded_file.get_length() if downloaded_file != null else -1
 	if downloaded_file != null:
@@ -1832,24 +1847,41 @@ func _on_content_downloaded(result: int, response_code: int, _headers: PackedStr
 			_try_cached_content_or_fail("Контрольная сумма пакета не совпала. Повторите загрузку.")
 			return
 
+	# Keep the old verified cache until the new package is in its final location.
+	if FileAccess.file_exists(CONTENT_BACKUP_PATH):
+		DirAccess.remove_absolute(backup)
+	var had_previous_content := FileAccess.file_exists(CONTENT_PATH)
+	if had_previous_content:
+		var backup_error := DirAccess.rename_absolute(destination, backup)
+		if backup_error != OK:
+			DirAccess.remove_absolute(temporary)
+			_try_cached_content_or_fail("Не удалось сохранить предыдущую версию ресурсов.")
+			return
+
+	var rename_error := DirAccess.rename_absolute(temporary, destination)
+	if rename_error != OK:
+		if had_previous_content and FileAccess.file_exists(CONTENT_BACKUP_PATH):
+			DirAccess.rename_absolute(backup, destination)
+		_download_failed("Не удалось сохранить обновление на устройстве.")
+		return
+
 	loading_bar.value = 100.0
 	loading_label.text = "ПРОВЕРКА ИГРОВЫХ РЕСУРСОВ…"
 	loading_details_label.text = "ЗАГРУЗКА ЗАВЕРШЕНА: %s" % _format_data_size(maxi(actual_size, 0))
 	loading_speed_label.text = "СКОРОСТЬ: 100%"
 	loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
-	if not ProjectSettings.load_resource_pack(CONTENT_TEMP_PATH, true):
-		DirAccess.remove_absolute(temporary)
+
+	# Mount the PCK only after it has its permanent filename. Godot keeps the
+	# mount path and would otherwise continue looking for the temporary .part file.
+	if not ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+		DirAccess.remove_absolute(destination)
+		if had_previous_content and FileAccess.file_exists(CONTENT_BACKUP_PATH):
+			DirAccess.rename_absolute(backup, destination)
 		_try_cached_content_or_fail("Пакет обновления повреждён. Старая версия сохранена.")
 		return
 
-	var destination := ProjectSettings.globalize_path(CONTENT_PATH)
-	if FileAccess.file_exists(CONTENT_PATH):
-		DirAccess.remove_absolute(destination)
-	var rename_error := DirAccess.rename_absolute(temporary, destination)
-	if rename_error != OK:
-		_download_failed("Не удалось сохранить обновление на устройстве.")
-		return
-
+	if FileAccess.file_exists(CONTENT_BACKUP_PATH):
+		DirAccess.remove_absolute(backup)
 	var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.WRITE)
 	if version_file != null:
 		version_file.store_string(_pending_content_version)
