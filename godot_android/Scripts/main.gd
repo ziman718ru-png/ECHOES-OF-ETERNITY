@@ -530,6 +530,11 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples = 0
 		_good_samples = 0
 func _unhandled_input(event: InputEvent) -> void:
+	# Fullscreen is available from the title screen and during gameplay.
+	if _is_pc_build() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
+		_toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
 	if not _is_pc_build():
 		if not started:
 			return
@@ -572,7 +577,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F1:
 				_open_menu_settings()
 			KEY_ESCAPE:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+				_open_pause_menu()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_player_attack()
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -3169,7 +3174,7 @@ func _build_hud() -> void:
 		dodge_button.hide()
 		pause_button.hide()
 		var controls_hint := Label.new()
-		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   ЛКМ / F — удар клинком   •   SPACE — рывок   •   P — пауза   •   CTRL — курсор"
+		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   SPACE — рывок   •   ESC / P — пауза   •   F11 — полный экран   •   CTRL — курсор"
 		controls_hint.anchor_left = 0.5
 		controls_hint.anchor_right = 0.5
 		controls_hint.anchor_top = 1.0
