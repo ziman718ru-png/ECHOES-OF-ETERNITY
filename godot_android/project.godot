@@ -1,12 +1,12 @@
-; ECHOES OF ETERNITY — Android prototype
+; KINGDOMS — Godot 4.4
 config_version=5
 
 [application]
-config/name="ECHOES OF ETERNITY"
-config/icon="res://Assets/UI/echoes_icon.svg"
+config/name="KINGDOMS"
+config/icon="res://Assets/UI/kingdoms_icon.svg"
 run/main_scene="res://Scenes/Main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
-config/description="Fantasy exploration prototype"
+config/description="KINGDOMS — medieval open-world game"
 
 [display]
 window/size/viewport_width=1280

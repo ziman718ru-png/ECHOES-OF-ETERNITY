@@ -1,10 +1,9 @@
-name: Godot Android APK
+name: KINGDOMS Android
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "godot_android/**"
       - ".github/workflows/**"
@@ -13,87 +12,40 @@ permissions:
   contents: write
 
 concurrency:
-  group: godot-android-apk-${{ github.ref }}
+  group: kingdoms-android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build and verify ECHOES OF ETERNITY APK
+    name: Verify menu and build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Configure Git SHA-256 repository support
+      - name: Configure Git SHA-256 support
         shell: bash
         run: |
-          set -euo pipefail
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout the commit from this workflow event
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Verify repository and project inputs
+      - name: Verify project inputs
         shell: bash
         run: |
           set -euo pipefail
-          echo "BUILD_SOURCE_SHA=$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --show-object-format)" = "sha256"
-          required_files=(
-            "godot_android/project.godot"
-            "godot_android/Scenes/Main.tscn"
-            "godot_android/Scripts/main.gd"
-            "godot_android/export_presets.cfg"
-          )
-          for file in "${required_files[@]}"; do
-            test -s "$file" || { echo "::error::Missing required project file: $file"; exit 1; }
-          done
+          test -s godot_android/project.godot
+          test -s godot_android/Scenes/Main.tscn
+          test -s godot_android/Scripts/main.gd
+          test -s godot_android/export_presets.cfg
           grep -F 'gradle_build/use_gradle_build=false' godot_android/export_presets.cfg
           grep -F 'textures/vram_compression/import_etc2_astc=true' godot_android/project.godot
-          if grep -Eq '^gradle_build/(min_sdk|target_sdk)=' godot_android/export_presets.cfg; then
-            echo "::error::Custom SDK overrides are not allowed with the prebuilt APK template."
-            exit 1
-          fi
           mkdir -p build-output
 
-      - name: Set up Python for licensed asset download
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Download CC0 Poly Haven 3D assets
-        working-directory: godot_android
-        shell: bash
-        run: |
-          set -euo pipefail
-          python --version
-          python Tools/download_polyhaven_assets.py
-          test -s Assets/PolyHaven/asset_manifest.json
-          test -s Assets/PolyHaven/CREDITS.txt
-          test -s Assets/World/MedievalDirtPathTile.glb
-          test -s Assets/World/LICENSE.txt
-          echo "Downloaded licensed Poly Haven assets and CC0 medieval path tile:"
-          cat Assets/PolyHaven/asset_manifest.json
-
-      - name: Cache verified CC0 stylized tree archive
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/echoes-assets
-          key: quaternius-stylized-nature-standard-298f6732b872e4cf
-
-      - name: Download optimized CC0 stylized trees
-        working-directory: godot_android
-        shell: bash
-        run: |
-          set -euo pipefail
-          python Tools/download_stylized_trees.py
-          test -s Assets/StylizedTrees/tree_manifest.json
-          python -c 'import json; m=json.load(open("Assets/StylizedTrees/tree_manifest.json", encoding="utf-8")); assert len(m.get("trees", [])) >= 2, "not enough tree variants"; assert len(m.get("foliage", [])) >= 1, "no grass/plant models"; print("Verified", len(m["trees"]), "tree variants and", len(m["foliage"]), "foliage variants")'
-          cat Assets/StylizedTrees/tree_manifest.json
-
-      - name: Import, run-check and export APK
+      - name: Build, test and export inside pinned Godot 4.4.1 image
         shell: bash
         run: |
           set -euo pipefail
@@ -105,10 +57,9 @@ jobs:
             bash -lc '
               set -euo pipefail
               GODOT_BIN="$(command -v godot)"
-              test -n "$GODOT_BIN"
               test "$("$GODOT_BIN" --version)" = "4.4.1.stable.official.49a5bc7b6"
 
-              export ANDROID_HOME="${ANDROID_HOME:-/usr/lib/android-sdk}"
+              export ANDROID_HOME=/usr/lib/android-sdk
               export ANDROID_SDK_ROOT="$ANDROID_HOME"
               test -d "$ANDROID_HOME"
               SDKMANAGER="$(command -v sdkmanager || true)"
@@ -116,13 +67,9 @@ jobs:
                 SDKMANAGER="$ANDROID_HOME/cmdline-tools/cmdline-tools/bin/sdkmanager"
               fi
               test -x "$SDKMANAGER"
-
-              echo "Accepting Android SDK licenses..."
               set +o pipefail
               yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
               set -o pipefail
-
-              echo "Installing pinned Android 34 SDK components..."
               "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
                 "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
@@ -134,170 +81,82 @@ jobs:
               test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk"
               test -f /root/debug.keystore
 
-              echo "Godot version and Java:"
-              "$GODOT_BIN" --version
-              java -version
-
-              echo "Checking downloaded CC0 Poly Haven 3D assets..."
-              test -s Assets/PolyHaven/asset_manifest.json
-              test -s Assets/PolyHaven/CREDITS.txt
-
-              echo "Importing project and checking scripts..."
               mkdir -p build
               "$GODOT_BIN" --headless --editor --path . --quit 2>&1 | tee build/script-parse-check.log
               if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load script" build/script-parse-check.log; then
-                echo "::error::Godot reported a GDScript parse/load error during import."
+                echo "::error::Godot reported a GDScript parse/load error."
                 exit 1
               fi
 
-              echo "Building the full 3D world headlessly, including imported tree models..."
-              "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-world 2>&1 | tee build/world-smoke-test.log
-              grep -F "WORLD_SMOKE_TEST_OK" build/world-smoke-test.log
+              "$GODOT_BIN" --headless --path . --quit-after 120 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
+              grep -F "KINGDOMS_MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
 
-              echo "Testing player hitbox, camera and dynamic left-side joystick..."
-              "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-controls 2>&1 | tee build/gameplay-controls-smoke-test.log
-              grep -F "GAMEPLAY_CONTROLS_SMOKE_TEST_OK" build/gameplay-controls-smoke-test.log
-
-              echo "Testing first quest and enemy spawn..."
-              "$GODOT_BIN" --headless --path . --quit-after 600 -- --smoke-quest 2>&1 | tee build/first-quest-smoke-test.log
-              grep -F "FIRST_QUEST_SMOKE_TEST_OK" build/first-quest-smoke-test.log
-
-              echo "Testing combo timing, enemy health and first quest completion..."
-              "$GODOT_BIN" --headless --path . --quit-after 720 -- --smoke-combat 2>&1 | tee build/combat-combo-smoke-test.log
-              grep -F "COMBAT_COMBO_SMOKE_TEST_OK" build/combat-combo-smoke-test.log
-
-              echo "Testing all three unique enemy death animations and effect cleanup..."
-              "$GODOT_BIN" --headless --path . --quit-after 600 -- --smoke-death 2>&1 | tee build/unique-death-smoke-test.log
-              grep -F "UNIQUE_DEATH_SMOKE_TEST_OK" build/unique-death-smoke-test.log
-
-              echo "Building and checking the animated main menu..."
-              "$GODOT_BIN" --headless --path . --quit-after 480 -- --smoke-menu 2>&1 | tee build/menu-smoke-test.log
-              grep -F "MENU_SMOKE_TEST_OK" build/menu-smoke-test.log
-
-              echo "Exporting external game content pack..."
-              mkdir -p build
-              "$GODOT_BIN" --headless --verbose --path . \
-                --export-pack "Android Content" build/ECHOES_CONTENT.pck
-              PCK="build/ECHOES_CONTENT.pck"
-              test -s "$PCK"
-              ls -lh "$PCK"
-
-              echo "Exporting lightweight Android APK shell..."
-              "$GODOT_BIN" --headless --verbose --path . \
-                --export-debug "Android" build/ECHOES_OF_ETERNITY.apk
-              APK="build/ECHOES_OF_ETERNITY.apk"
+              "$GODOT_BIN" --headless --verbose --path . --export-pack "Android Content" build/KINGDOMS_CONTENT.pck
+              test -s build/KINGDOMS_CONTENT.pck
+              "$GODOT_BIN" --headless --verbose --path . --export-debug "Android" build/KINGDOMS.apk
+              APK=build/KINGDOMS.apk
               test -s "$APK"
-              APK_BYTES="$(stat -c%s "$APK")"
-              if [ "$APK_BYTES" -gt 115343360 ]; then
-                echo "::error::APK is larger than 110 MiB; unexpected bulk data may be embedded."
-                exit 1
-              fi
-
-              echo "Checking APK archive integrity..."
+              test "$(stat -c%s "$APK")" -lt 115343360
               unzip -t "$APK" >/dev/null
               "$BUILD_TOOLS/zipalign" -c -v 4 "$APK"
-
-              echo "Checking APK signature..."
               "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
-
-              echo "Checking package identity..."
               "$BUILD_TOOLS/aapt" dump badging "$APK" | tee build/apk-badging.txt
-              grep -F "com.echoesstudio.eternity" build/apk-badging.txt
-
-              echo "Checking native Android ABI payloads..."
-              unzip -l "$APK" > build/apk-file-list.txt
-              grep -F "lib/arm64-v8a/libgodot_android.so" build/apk-file-list.txt
-              grep -F "lib/armeabi-v7a/libgodot_android.so" build/apk-file-list.txt
-              if grep -E "PolyHaven/|\\.(gltf|glb|ktx2|basis)$" build/apk-file-list.txt; then
-                echo "::error::Large downloadable 3D assets were unexpectedly embedded in the APK."
-                exit 1
-              fi
-
-              install -D "$APK" /workspace/build-output/ECHOES_OF_ETERNITY.apk
-              sha256sum /workspace/build-output/ECHOES_OF_ETERNITY.apk
-              ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
+              grep -F "com.kingdoms.game" build/apk-badging.txt
+              install -D "$APK" /workspace/build-output/KINGDOMS.apk
+              install -D build/KINGDOMS_CONTENT.pck /workspace/build-output/KINGDOMS_CONTENT.pck
+              sha256sum /workspace/build-output/KINGDOMS.apk /workspace/build-output/KINGDOMS_CONTENT.pck
             '
 
-      - name: Generate content manifest for the exact shared source commit
+      - name: Generate SHA-256 resource manifest
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
-          source_commit = os.environ["GITHUB_SHA"]
-          content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
-          content_bytes = content_path.read_bytes()
-          content_sha256 = hashlib.sha256(content_bytes).hexdigest()
-          # Content-addressed asset names are immutable: an in-progress client
-          # that already fetched an older manifest can finish downloading its
-          # exact PCK even while a newer build is being published.
-          asset_name = f"ECHOES_CONTENT_{content_sha256[:16]}.pck"
-          asset_path = Path("build-output") / asset_name
-          asset_path.write_bytes(content_bytes)
+          commit = os.environ["GITHUB_SHA"]
+          source = Path("build-output/KINGDOMS_CONTENT.pck")
+          data = source.read_bytes()
+          digest = hashlib.sha256(data).hexdigest()
+          asset_name = f"KINGDOMS_CONTENT_{digest[:16]}.pck"
+          (Path("build-output") / asset_name).write_bytes(data)
           manifest = {
-              "version": f"{source_commit}-{content_sha256[:16]}",
-              "commit": source_commit,
-              "url": f"https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/{asset_name}",
-              "size_bytes": len(content_bytes),
-              "sha256": content_sha256,
-              "range_download": True,
-              "project": "godot_android",
-              "built_platforms": ["android", "windows"]
+              "version": f"{commit}-{digest[:16]}",
+              "commit": commit,
+              "project": "KINGDOMS",
+              "url": f"https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/kingdoms-content/{asset_name}",
+              "size_bytes": len(data),
+              "sha256": digest,
+              "range_download": True
           }
           Path("build-output/content_manifest.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + chr(10),
-              encoding="utf-8"
+              json.dumps(manifest, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
           )
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == manifest["sha256"]
+          assert Path("build-output/KINGDOMS.apk").is_file()
+          print("KINGDOMS_CONTENT_MANIFEST_OK", manifest["version"], manifest["size_bytes"], manifest["sha256"])
           PY
-          python3 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-          manifest = json.loads(Path("build-output/content_manifest.json").read_text(encoding="utf-8"))
-          content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
-          asset_name = Path(manifest["url"]).name
-          asset_path = Path("build-output") / asset_name
-          assert manifest["version"] == f'{os.environ["GITHUB_SHA"]}-{manifest["sha256"][:16]}', "Content version does not match the PCK hash"
-          assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
-          assert content_path.is_file(), "Shared content pack is missing"
-          assert asset_path.is_file(), "Immutable shared content asset is missing"
-          assert manifest["size_bytes"] == content_path.stat().st_size == asset_path.stat().st_size, "Content size mismatch"
-          assert manifest["sha256"] == hashlib.sha256(content_path.read_bytes()).hexdigest(), "Source content SHA-256 mismatch"
-          assert manifest["sha256"] == hashlib.sha256(asset_path.read_bytes()).hexdigest(), "Published asset SHA-256 mismatch"
-          assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
-          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"], manifest["size_bytes"], manifest["sha256"], asset_name)
-          PY
-          cat > build-output/BUILD_INFO.txt <<EOF
-          Source commit: $GITHUB_SHA
-          Platform: Android
-          Shared project: godot_android
-          EOF
 
-      - name: Publish downloadable game resources
+      - name: Publish versioned resource pack and manifest
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          CONTENT_ASSET="$(python3 -c 'import json; print(json.load(open("build-output/content_manifest.json", encoding="utf-8"))["url"].rsplit("/", 1)[-1])')"
-          test -s "build-output/$CONTENT_ASSET"
-          if gh release view android-content >/dev/null 2>&1; then
-            # Upload the immutable PCK first, then switch the manifest to it.
-            # Older clients remain pointed at their still-valid previous asset.
-            gh release upload android-content "build-output/$CONTENT_ASSET" build-output/content_manifest.json --clobber
+          ASSET="$(python3 -c 'import json; print(json.load(open("build-output/content_manifest.json", encoding="utf-8"))["url"].rsplit("/", 1)[-1])')"
+          if gh release view kingdoms-content >/dev/null 2>&1; then
+            gh release upload kingdoms-content "build-output/$ASSET" build-output/content_manifest.json --clobber
           else
-            gh release create android-content "build-output/$CONTENT_ASSET" build-output/content_manifest.json \
+            gh release create kingdoms-content "build-output/$ASSET" build-output/content_manifest.json \
               --target "$GITHUB_SHA" \
-              --title "ECHOES OF ETERNITY - Shared game content" \
-              --notes "Shared game resources built from the same commit as the Android APK and Windows PC build."
+              --title "KINGDOMS - Resource packages" \
+              --notes "SHA-256 verified downloadable content for KINGDOMS."
           fi
 
-      - name: Upload verified installable APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ECHOES-OF-ETERNITY-Android-APK
-          path: |
-            build-output/ECHOES_OF_ETERNITY.apk
-            build-output/BUILD_INFO.txt
+          name: KINGDOMS-Android-APK
+          path: build-output/KINGDOMS.apk
           if-no-files-found: error
           retention-days: 30

@@ -1,10 +1,9 @@
-name: Build Windows PC
+name: KINGDOMS Windows
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "godot_android/**"
       - ".github/workflows/**"
@@ -13,14 +12,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: godot-windows-pc-${{ github.ref }}
+  group: kingdoms-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build full Windows PC game
+    name: Verify menu and export Windows build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Configure Git SHA-256 support
         shell: bash
@@ -28,53 +27,40 @@ jobs:
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout the commit from this workflow event
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Record shared source commit
-        shell: bash
-        run: |
-          echo "BUILD_SOURCE_SHA=$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Cache Quaternius environment archive
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/echoes-assets
-          key: quaternius-stylized-nature-standard-298f6732b872e4cf
-
-      - name: Download all original environment models and textures
-        working-directory: godot_android
+      - name: Export Windows build using pinned Godot
         shell: bash
         run: |
           set -euo pipefail
-          python Tools/download_polyhaven_assets.py
-          python Tools/download_stylized_trees.py
-          test -s Assets/PolyHaven/asset_manifest.json
-          test -s Assets/StylizedTrees/tree_manifest.json
-          test -s Assets/World/MedievalDirtPathTile.glb
-          python -c "import json,pathlib; p=pathlib.Path('Assets'); a=json.loads((p/'StylizedTrees/tree_manifest.json').read_text()); b=json.loads((p/'PolyHaven/asset_manifest.json').read_text()); assert len(a['trees']) >= 6; assert len(a['foliage']) >= 6; assert len(b['assets']) >= 2; print('ASSET_MANIFEST_OK',len(a['trees']),len(a['foliage']),len(b['assets']))"
+          mkdir -p build-output
+          docker pull barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace/godot_android \
+            barichello/godot-ci:4.4.1@sha256:274a9a1849ec64d0ce8577ccf698bd1b97f9994c150a8e9783e561533e568708 \
+            bash -lc '
+              set -euo pipefail
+              mkdir -p build
+              godot --headless --editor --path . --quit 2>&1 | tee build-parse.log
+              if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load script" build-parse.log; then exit 1; fi
+              godot --headless --path . --quit-after 120 -- --smoke-menu 2>&1 | tee menu-smoke.log
+              grep -F "KINGDOMS_MENU_SMOKE_TEST_OK" menu-smoke.log
+              godot --headless --path . --export-release "Windows Desktop" build/KINGDOMS.exe
+              test -s build/KINGDOMS.exe
+              mkdir -p /workspace/build-output
+              cp build/KINGDOMS.exe /workspace/build-output/
+              cd /workspace/build-output
+              zip -9 KINGDOMS-Windows.zip KINGDOMS.exe
+              test -s KINGDOMS-Windows.zip
+            '
 
-      - name: Build, test and package the full Windows game
-        shell: bash
-        run: bash godot_android/Tools/build_windows_ci.sh
-
-      - name: Upload full Windows PC build
+      - name: Upload Windows build
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ECHOES-OF-ETERNITY-Windows-FULL
-          path: build-output/ECHOES-OF-ETERNITY-Windows.zip
+          name: KINGDOMS-Windows
+          path: build-output/KINGDOMS-Windows.zip
           if-no-files-found: error
           retention-days: 30

@@ -1,5 +1,8 @@
 {
-  "version": "0.2.1",
-  "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck",
-  "notes": "Versioned content pack. Increment version whenever publishing a new ECHOES_CONTENT.pck release asset."
+  "version": "0.1.0",
+  "project": "KINGDOMS",
+  "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/kingdoms-content/KINGDOMS_CONTENT.pck",
+  "size_bytes": 0,
+  "sha256": "",
+  "notes": "The GitHub workflow publishes a versioned manifest and SHA-256 verified PCK to the kingdoms-content release."
 }
