@@ -72,7 +72,7 @@ jobs:
         run: bash godot_android/Tools/build_windows_ci.sh
 
       - name: Upload full Windows PC build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ECHOES-OF-ETERNITY-Windows-FULL
           path: build-output/ECHOES-OF-ETERNITY-Windows.zip
