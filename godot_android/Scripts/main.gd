@@ -2792,7 +2792,46 @@ func _player_attack() -> void:
 	if target_index < 0:
 		_show_message("Направь ладонь на хранителя и подойди ближе.")
 		return
-	_apply_enemy_damage(target_index, damage)
+	_launch_arcane_projectile(target_index, damage)
+
+func _launch_arcane_projectile(target_index: int, damage: int) -> void:
+	if target_index < 0 or target_index >= enemies.size():
+		return
+	var enemy_data: Dictionary = enemies[target_index]
+	var target := _safe_node3d(enemy_data.get("node"))
+	if not is_instance_valid(target) or int(enemy_data.get("hp", 0)) <= 0:
+		return
+	var orb := MeshInstance3D.new()
+	orb.name = "ArcaneProjectile"
+	var orb_mesh := SphereMesh.new()
+	orb_mesh.radius = 0.16
+	orb_mesh.height = 0.32
+	orb.mesh = orb_mesh
+	orb.material_override = _material(Color(0.28, 0.82, 1.0), true)
+	var start_position := camera.global_position + (-camera.global_transform.basis.z * 0.58) + (camera.global_transform.basis.x * 0.34) + (camera.global_transform.basis.y * -0.22)
+	orb.global_position = start_position
+	add_child(orb)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(0.20, 0.72, 1.0)
+	glow.light_energy = 1.8
+	glow.omni_range = 2.6
+	orb.add_child(glow)
+	var trail := MeshInstance3D.new()
+	var trail_mesh := SphereMesh.new()
+	trail_mesh.radius = 0.24
+	trail_mesh.height = 0.48
+	trail.mesh = trail_mesh
+	var trail_material := _material(Color(0.16, 0.55, 1.0), true)
+	trail_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail_material.albedo_color.a = 0.28
+	trail.material_override = trail_material
+	orb.add_child(trail)
+	var destination := target.global_position + Vector3(0.0, 0.12, 0.0)
+	var flight_time := clampf(start_position.distance_to(destination) / 15.0, 0.09, 0.22)
+	var flight := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	flight.tween_property(orb, "global_position", destination, flight_time)
+	flight.tween_callback(_apply_enemy_damage.bind(target_index, damage))
+	flight.tween_callback(orb.queue_free)
 
 func _play_combo_animation(stage: int) -> void:
 	if is_instance_valid(_fist_visual):
