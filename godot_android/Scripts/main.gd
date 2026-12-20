@@ -161,14 +161,18 @@ void fragment() {
 	vec3 color = mix(sky_top, sky_horizon, smoothstep(0.02, 0.44, uv.y));
 	color = mix(color, sky_rose, smoothstep(0.30, 0.72, uv.y) * 0.48);
 
-	float sun_glow = exp(-distance(uv, vec2(0.69, 0.29)) * 5.2) * 0.28;
+	float sun_breath = 0.94 + 0.06 * sin(time * 0.32);
+	float sun_glow = exp(-distance(uv, vec2(0.69, 0.29)) * 5.2) * 0.28 * sun_breath;
 	color += vec3(1.0, 0.49, 0.24) * sun_glow;
 
-	vec2 cloud_uv = vec2(uv.x * 4.2 + time * 0.006, uv.y * 15.0 + 1.7);
+	vec2 cloud_uv = vec2(uv.x * 4.2 + time * 0.010, uv.y * 15.0 + 1.7 + sin(time * 0.10) * 0.025);
+	vec2 high_cloud_uv = vec2(uv.x * 2.8 - time * 0.004, uv.y * 9.0 + 4.1);
 	float cloud_noise = fbm(cloud_uv);
+	float high_cloud_noise = fbm(high_cloud_uv);
 	float cloud_band = 1.0 - smoothstep(0.20, 0.39, uv.y);
 	float clouds = smoothstep(0.60, 0.79, cloud_noise) * cloud_band;
-	clouds *= 0.44;
+	clouds += smoothstep(0.64, 0.82, high_cloud_noise) * (1.0 - smoothstep(0.10, 0.31, uv.y)) * 0.22;
+	clouds *= 0.40;
 	color = mix(color, vec3(1.0, 0.84, 0.64), clouds);
 
 	float massif = exp(-pow((uv.x - 0.70) * 4.4, 2.0)) * 0.085;
@@ -180,7 +184,7 @@ void fragment() {
 	float ridge_detail = (fbm(vec2(uv.x * 18.0, 3.2)) - 0.5) * 0.060;
 	ridge_detail += (fbm(vec2(uv.x * 37.0, 6.4)) - 0.5) * 0.024;
 	ridge_detail += (noise2(vec2(uv.x * 54.0, 2.7)) - 0.5) * 0.016;
-	float mountain_ridge = 0.440 - massif - sharp_peaks + ridge_detail;
+	float mountain_ridge = 0.440 - massif - sharp_peaks + ridge_detail + sin(time * 0.035) * 0.0015;
 	float mountain_mask = smoothstep(mountain_ridge - 0.004, mountain_ridge + 0.004, uv.y);
 	vec3 mountain_color = mix(vec3(0.91, 0.29, 0.31), vec3(0.65, 0.18, 0.34), smoothstep(0.24, 0.64, uv.y));
 	color = mix(color, mountain_color, mountain_mask);
@@ -189,15 +193,18 @@ void fragment() {
 	float ridge_2_mask = smoothstep(ridge_2 - 0.008, ridge_2 + 0.008, uv.y);
 	color = mix(color, vec3(0.36, 0.16, 0.36), ridge_2_mask);
 
-	float far_forest = pine_layer(uv.x, uv.y, 45.0, 0.565, 0.030, 0.090);
+	float far_sway = sin(time * 0.24 + uv.x * 17.0) * 0.0015;
+	float far_forest = pine_layer(uv.x + far_sway, uv.y, 45.0, 0.565, 0.030, 0.090);
 	far_forest = max(far_forest, pine_layer(uv.x + 0.018, uv.y, 61.0, 0.575, 0.025, 0.070));
 	color = mix(color, vec3(0.30, 0.115, 0.32), far_forest);
 
-	float mid_forest = pine_layer(uv.x + 0.013, uv.y, 31.0, 0.785, 0.085, 0.195);
+	float mid_sway = sin(time * 0.20 + uv.x * 13.0) * 0.0025;
+	float mid_forest = pine_layer(uv.x + 0.013 + mid_sway, uv.y, 31.0, 0.785, 0.085, 0.195);
 	mid_forest = max(mid_forest, pine_layer(uv.x - 0.021, uv.y, 46.0, 0.800, 0.065, 0.155));
 	color = mix(color, vec3(0.105, 0.055, 0.16), mid_forest);
 
-	float foreground = pine_layer(uv.x + 0.027, uv.y, 23.0, 1.04, 0.15, 0.32);
+	float foreground_sway = sin(time * 0.18 + uv.x * 9.0) * 0.0035;
+	float foreground = pine_layer(uv.x + 0.027 + foreground_sway, uv.y, 23.0, 1.04, 0.15, 0.32);
 	foreground = max(foreground, pine_layer(uv.x - 0.016, uv.y, 39.0, 1.03, 0.11, 0.25));
 	color = mix(color, vec3(0.055, 0.045, 0.105), foreground);
 
@@ -382,8 +389,60 @@ void fragment() {
 	loading_speed_label.text = "СКОРОСТЬ: 0,00 МБ/с"
 	loading_eta_label.text = "ОСТАЛОСЬ: —"
 	_reset_loading_metrics()
+	_start_menu_ambient_animation(root_control, title, title_rule, tagline, column)
 
 
+
+func _start_menu_ambient_animation(root_control: Control, title: Label, title_rule: Control, tagline: Label, column: VBoxContainer) -> void:
+	# Cinematic fade-in for the complete menu.
+	root_control.modulate.a = 0.0
+	var intro := create_tween()
+	intro.set_trans(Tween.TRANS_SINE)
+	intro.set_ease(Tween.EASE_OUT)
+	intro.tween_property(root_control, "modulate:a", 1.0, 1.35)
+
+	# Slow title breathing and a soft light pulse on the underline.
+	title.pivot_offset = title.size * 0.5
+	title.resized.connect(func() -> void: title.pivot_offset = title.size * 0.5)
+	var title_breathe := create_tween()
+	title_breathe.set_loops()
+	title_breathe.set_trans(Tween.TRANS_SINE)
+	title_breathe.tween_property(title, "scale", Vector2(1.012, 1.012), 2.8)
+	title_breathe.tween_property(title, "scale", Vector2.ONE, 2.8)
+
+	var rule_breathe := create_tween()
+	rule_breathe.set_loops()
+	rule_breathe.set_trans(Tween.TRANS_SINE)
+	rule_breathe.tween_property(title_rule, "modulate:a", 0.68, 2.2)
+	rule_breathe.tween_property(title_rule, "modulate:a", 1.0, 2.2)
+
+	var tagline_breathe := create_tween()
+	tagline_breathe.set_loops()
+	tagline_breathe.set_trans(Tween.TRANS_SINE)
+	tagline_breathe.tween_property(tagline, "modulate:a", 0.78, 3.4)
+	tagline_breathe.tween_property(tagline, "modulate:a", 1.0, 3.4)
+
+	# Stagger the menu controls in gently, without shifting their layout.
+	var delay := 0.32
+	for child in column.get_children():
+		if child is Button:
+			var button := child as Button
+			button.modulate.a = 0.0
+			var button_intro := create_tween()
+			button_intro.tween_interval(delay)
+			button_intro.set_trans(Tween.TRANS_SINE)
+			button_intro.set_ease(Tween.EASE_OUT)
+			button_intro.tween_property(button, "modulate:a", 1.0, 0.48)
+			delay += 0.13
+		elif child is Label:
+			var footer_label := child as Label
+			if footer_label.text.begins_with("EARLY ACCESS"):
+				footer_label.modulate.a = 0.0
+				var footer_intro := create_tween()
+				footer_intro.tween_interval(delay)
+				footer_intro.set_trans(Tween.TRANS_SINE)
+				footer_intro.set_ease(Tween.EASE_OUT)
+				footer_intro.tween_property(footer_label, "modulate:a", 1.0, 0.55)
 
 func _open_menu_settings() -> void:
 	_play_ui_sound("back")
