@@ -28,10 +28,9 @@ jobs:
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout the exact source commit shared with Android
+      - name: Checkout the commit from this workflow event
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
           fetch-depth: 1
 
       - name: Record shared source commit
