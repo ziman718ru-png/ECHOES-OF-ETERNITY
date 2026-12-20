@@ -13,6 +13,7 @@ const DOWNLOAD_BUFFER_SIZE := 512 * 1024
 const DOWNLOAD_CHUNK_TIMEOUT := 180.0
 const DOWNLOAD_SINGLE_TIMEOUT := 600.0
 const DOWNLOAD_RETRY_DELAY := 1.5
+const DOWNLOAD_STALL_TIMEOUT := 45.0
 
 var player: Node3D
 var camera: Camera3D
@@ -62,6 +63,8 @@ var _menu_button_tweens: Dictionary = {}
 var _loading_tracks_file_download := false
 var _loading_last_sample_bytes := 0
 var _loading_last_sample_time := 0.0
+var _loading_last_progress_bytes := 0
+var _loading_last_progress_time := 0.0
 var _loading_smoothed_speed := 0.0
 
 # Tutorial, player vitality and arcane combo-combat state.
@@ -1300,6 +1303,8 @@ func _set_menu_loading(active: bool) -> void:
 func _reset_loading_metrics() -> void:
 	_loading_last_sample_bytes = 0
 	_loading_last_sample_time = float(Time.get_ticks_msec()) / 1000.0
+	_loading_last_progress_bytes = 0
+	_loading_last_progress_time = _loading_last_sample_time
 	_loading_smoothed_speed = 0.0
 
 func _format_data_size(byte_count: int) -> String:
@@ -1358,6 +1363,17 @@ func _update_loading_progress() -> void:
 		total = download_request.get_body_size()
 
 	var now := float(Time.get_ticks_msec()) / 1000.0
+	if not _parallel_download_merge_active:
+		if downloaded != _loading_last_progress_bytes:
+			_loading_last_progress_bytes = downloaded
+			_loading_last_progress_time = now
+		elif now - _loading_last_progress_time >= DOWNLOAD_STALL_TIMEOUT:
+			if _parallel_download_active:
+				_fallback_to_single_download("нет входящих данных в течение 45 секунд")
+			elif is_instance_valid(download_request):
+				_retry_single_content_download("сервер не передавал данные в течение 45 секунд")
+			return
+
 	var elapsed := now - _loading_last_sample_time
 	if elapsed >= 0.25:
 		if downloaded < _loading_last_sample_bytes:
@@ -1836,6 +1852,7 @@ func _on_content_downloaded(result: int, response_code: int, _headers: PackedStr
 	_start_world()
 
 func _retry_single_content_download(reason: String) -> void:
+	_loading_tracks_file_download = false
 	if _single_download_attempts >= DOWNLOAD_CHUNK_RETRIES:
 		_try_cached_content_or_fail(reason)
 		return
