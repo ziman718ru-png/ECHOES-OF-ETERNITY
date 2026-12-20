@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - pc-fixes-dec-2026
+      - main
     paths:
       - "godot_android/**"
-      - ".github/workflows/build-windows.yml"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
@@ -28,8 +28,17 @@ jobs:
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout
+      - name: Checkout the exact source commit shared with Android
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Record shared source commit
+        shell: bash
+        run: |
+          echo "BUILD_SOURCE_SHA=$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Set up Python
         uses: actions/setup-python@v5
