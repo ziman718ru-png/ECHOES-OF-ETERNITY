@@ -269,6 +269,8 @@ func _ready() -> void:
 			print("ARCANE_HAND_AND_PULSE_SMOKE_TEST_OK")
 		else:
 			push_error("COMBAT_COMBO_SMOKE_TEST_FAILED combat=%s hand=%s pulse=%s" % [valid_combat, arcane_hand_ok, arcane_pulse_ok])
+		# Let short visual tweens and impact cleanup finish before the headless test exits.
+		await get_tree().create_timer(0.9).timeout
 		get_tree().quit()
 		return
 	if "--smoke-death" in OS.get_cmdline_user_args():
