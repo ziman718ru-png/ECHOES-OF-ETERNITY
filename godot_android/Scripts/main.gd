@@ -26,6 +26,8 @@ var castle_menu_diorama: Node3D
 var _menu_background_timer := 0.0
 var _castle_background_active := false
 var menu_layer: CanvasLayer
+var _pause_menu_layer: CanvasLayer
+var _windowed_mode_before_fullscreen := DisplayServer.WINDOW_MODE_WINDOWED
 var menu_column: VBoxContainer
 var hud_layer: CanvasLayer
 var info_label: Label
