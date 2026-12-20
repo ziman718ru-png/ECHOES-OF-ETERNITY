@@ -6,6 +6,10 @@ const CONTENT_MANIFEST_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERN
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
 const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
+const PARALLEL_DOWNLOAD_STREAMS := 4
+const DOWNLOAD_RANGE_MIN_SIZE := 8 * 1024 * 1024
+const DOWNLOAD_CHUNK_RETRIES := 2
+const DOWNLOAD_BUFFER_SIZE := 256 * 1024
 
 var player: Node3D
 var camera: Camera3D
@@ -30,6 +34,14 @@ var loading_stats_panel: VBoxContainer
 var download_request: HTTPRequest
 var _pending_content_version := ""
 var _pending_content_url := ""
+var _pending_content_size_bytes := 0
+var _pending_content_sha256 := ""
+var _parallel_download_chunks: Array[Dictionary] = []
+var _parallel_download_active := false
+var _parallel_download_merge_active := false
+var _parallel_download_total_bytes := 0
+var _parallel_download_completed_chunks := 0
+var _parallel_merge_bytes := 0
 var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
@@ -1301,24 +1313,61 @@ func _format_eta(seconds_value: float) -> String:
 		return "> 99 мин."
 	return "%02d:%02d" % [minutes, remainder]
 
+func _get_downloaded_content_bytes() -> int:
+	if _parallel_download_active:
+		var bytes_total := 0
+		for chunk in _parallel_download_chunks:
+			if bool(chunk.get("completed", false)):
+				bytes_total += int(chunk.get("expected_bytes", 0))
+			else:
+				var request := chunk.get("request") as HTTPRequest
+				if is_instance_valid(request):
+					bytes_total += maxi(request.get_downloaded_bytes(), 0)
+		return mini(bytes_total, _parallel_download_total_bytes)
+	if _parallel_download_merge_active:
+		return _parallel_download_total_bytes
+	if is_instance_valid(download_request):
+		return maxi(download_request.get_downloaded_bytes(), 0)
+	return 0
+
 func _update_loading_progress() -> void:
-	if not _loading_tracks_file_download or not is_instance_valid(download_request):
-		return
-	if not is_instance_valid(loading_bar):
+	if not _loading_tracks_file_download or not is_instance_valid(loading_bar):
 		return
 
-	var downloaded := maxi(download_request.get_downloaded_bytes(), 0)
-	var total := download_request.get_body_size()
+	if _parallel_download_merge_active:
+		var merge_percent := 100.0
+		if _parallel_download_total_bytes > 0:
+			merge_percent = clampf(float(_parallel_merge_bytes) / float(_parallel_download_total_bytes) * 100.0, 0.0, 100.0)
+		loading_bar.value = merge_percent
+		loading_label.text = "СБОРКА ФАЙЛА И ПРОВЕРКА ЧАСТЕЙ…"
+		loading_details_label.text = "ОБЪЕДИНЕНИЕ: %s / %s" % [
+			_format_data_size(_parallel_merge_bytes),
+			_format_data_size(_parallel_download_total_bytes)
+		]
+		loading_speed_label.text = "СКОРОСТЬ СКАЧИВАНИЯ: ГОТОВО"
+		loading_eta_label.text = "ПРОВЕРКА ЦЕЛОСТНОСТИ ПАКЕТА…"
+		return
+
+	var downloaded := _get_downloaded_content_bytes()
+	var total := _parallel_download_total_bytes if _parallel_download_active else _pending_content_size_bytes
+	if total <= 0 and is_instance_valid(download_request):
+		total = download_request.get_body_size()
+
 	var now := float(Time.get_ticks_msec()) / 1000.0
 	var elapsed := now - _loading_last_sample_time
 	if elapsed >= 0.25:
-		var gained_bytes := maxi(downloaded - _loading_last_sample_bytes, 0)
-		var instant_speed := float(gained_bytes) / maxf(elapsed, 0.001)
-		if _loading_smoothed_speed <= 0.0:
-			_loading_smoothed_speed = instant_speed
+		if downloaded < _loading_last_sample_bytes:
+			# A retried part restarted from zero. Do not count the old bytes twice.
+			_loading_smoothed_speed = 0.0
+			_loading_last_sample_bytes = downloaded
 		else:
-			_loading_smoothed_speed = lerpf(_loading_smoothed_speed, instant_speed, 0.34)
-		_loading_last_sample_bytes = downloaded
+			var gained_bytes := downloaded - _loading_last_sample_bytes
+			var instant_speed := float(gained_bytes) / maxf(elapsed, 0.001)
+			if _loading_smoothed_speed <= 0.0:
+				_loading_smoothed_speed = instant_speed
+			else:
+				_loading_smoothed_speed = lerpf(_loading_smoothed_speed, instant_speed, 0.34)
+			_loading_last_sample_bytes = downloaded
 		_loading_last_sample_time = now
 
 	var speed_megabytes := _loading_smoothed_speed / 1048576.0
@@ -1342,13 +1391,14 @@ func _update_loading_progress() -> void:
 
 	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: %.2f МБ/с" % speed_megabytes
 
-
-
 func _begin_resource_download() -> void:
 	if loading_active:
 		return
 	loading_active = true
 	_loading_tracks_file_download = false
+	_pending_content_size_bytes = 0
+	_pending_content_sha256 = ""
+	_clear_parallel_downloads(true)
 	_set_menu_loading(true)
 	loading_label.text = "ПРОВЕРКА ОБНОВЛЕНИЙ…"
 	loading_details_label.text = "ПОДКЛЮЧЕНИЕ К СЕРВЕРУ РЕСУРСОВ"
@@ -1364,6 +1414,8 @@ func _begin_resource_download() -> void:
 		download_request.queue_free()
 	download_request = HTTPRequest.new()
 	download_request.timeout = 45.0
+	download_request.use_threads = true
+	download_request.download_chunk_size = 64 * 1024
 	add_child(download_request)
 	download_request.request_completed.connect(_on_manifest_downloaded)
 	var manifest_url := CONTENT_MANIFEST_URL + "?v=" + str(Time.get_unix_time_from_system())
@@ -1386,6 +1438,8 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 		return
 	_pending_content_version = remote_version
 	_pending_content_url = remote_url
+	_pending_content_size_bytes = int(parsed.get("size_bytes", 0))
+	_pending_content_sha256 = str(parsed.get("sha256", "")).strip_edges().to_lower()
 	var saved_version := ""
 	if FileAccess.file_exists(CONTENT_VERSION_PATH):
 		var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.READ)
@@ -1407,57 +1461,373 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 func _start_content_download() -> void:
 	if is_instance_valid(download_request):
 		download_request.queue_free()
+	download_request = null
+	if _pending_content_size_bytes >= DOWNLOAD_RANGE_MIN_SIZE:
+		_start_parallel_content_download()
+	else:
+		_start_single_content_download()
+
+func _start_parallel_content_download() -> void:
+	if _pending_content_size_bytes < DOWNLOAD_RANGE_MIN_SIZE or _pending_content_url.is_empty():
+		_start_single_content_download()
+		return
+
+	var folder := ProjectSettings.globalize_path("user://downloads")
+	var make_dir_error := DirAccess.make_dir_recursive_absolute(folder)
+	if make_dir_error != OK and make_dir_error != ERR_ALREADY_EXISTS:
+		_start_single_content_download()
+		return
+
+	if FileAccess.file_exists(CONTENT_TEMP_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
+
+	_clear_parallel_downloads(true)
+	_parallel_download_total_bytes = _pending_content_size_bytes
+	_parallel_download_active = true
+	_parallel_download_merge_active = false
+	_parallel_download_completed_chunks = 0
+	_parallel_merge_bytes = 0
+
+	var version_tag := _pending_content_version.substr(0, 16)
+	var chunk_count := mini(
+		PARALLEL_DOWNLOAD_STREAMS,
+		maxi(2, int(ceil(float(_pending_content_size_bytes) / float(12 * 1024 * 1024))))
+	)
+	_parallel_download_chunks.clear()
+
+	for index in range(chunk_count):
+		var start_byte := int(floor(float(_pending_content_size_bytes) * float(index) / float(chunk_count)))
+		var end_byte := int(floor(float(_pending_content_size_bytes) * float(index + 1) / float(chunk_count))) - 1
+		var expected_bytes := end_byte - start_byte + 1
+		var part_path := "user://downloads/ECHOES_CONTENT_%s_%d.part" % [version_tag, index]
+		var chunk := {
+			"start": start_byte,
+			"end": end_byte,
+			"expected_bytes": expected_bytes,
+			"path": part_path,
+			"request": null,
+			"attempt": 0,
+			"completed": false
+		}
+
+		# Keep a fully downloaded range if the game was closed before the other ranges finished.
+		if FileAccess.file_exists(part_path):
+			var cached_part := FileAccess.open(part_path, FileAccess.READ)
+			if cached_part != null:
+				if cached_part.get_length() == expected_bytes:
+					chunk["completed"] = true
+					_parallel_download_completed_chunks += 1
+				cached_part.close()
+			if not bool(chunk["completed"]):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
+
+		_parallel_download_chunks.append(chunk)
+
+	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ · %d ПАРАЛЛЕЛЬНЫХ ПОТОКА" % chunk_count
+	loading_details_label.text = "ПОДГОТОВКА ЧАСТЕЙ ПАКЕТА…"
+	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
+	loading_eta_label.text = "ОСТАЛОСЬ: рассчитываем…"
+	loading_bar.value = 0.0
+	_loading_tracks_file_download = true
+	_reset_loading_metrics()
+
+	for index in range(_parallel_download_chunks.size()):
+		if not bool(_parallel_download_chunks[index].get("completed", false)):
+			_start_parallel_download_chunk(index, 0)
+		if not _parallel_download_active:
+			return
+
+	if _parallel_download_completed_chunks >= _parallel_download_chunks.size():
+		_merge_parallel_download_chunks()
+
+func _start_parallel_download_chunk(index: int, attempt: int) -> void:
+	if not _parallel_download_active or index < 0 or index >= _parallel_download_chunks.size():
+		return
+
+	var chunk: Dictionary = _parallel_download_chunks[index]
+	var part_path := str(chunk.get("path", ""))
+	if FileAccess.file_exists(part_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
+
+	var request := HTTPRequest.new()
+	request.timeout = 0.0
+	request.use_threads = true
+	request.download_chunk_size = DOWNLOAD_BUFFER_SIZE
+	request.max_redirects = 8
+	request.download_file = ProjectSettings.globalize_path(part_path)
+	add_child(request)
+
+	chunk["request"] = request
+	chunk["attempt"] = attempt
+	_parallel_download_chunks[index] = chunk
+	request.request_completed.connect(_on_parallel_chunk_completed.bind(index, attempt))
+
+	var start_byte := int(chunk.get("start", 0))
+	var end_byte := int(chunk.get("end", 0))
+	var headers := PackedStringArray([
+		"Range: bytes=%d-%d" % [start_byte, end_byte],
+		"Accept-Encoding: identity"
+	])
+	var err := request.request(_pending_content_url, headers)
+	if err != OK:
+		request.queue_free()
+		chunk["request"] = null
+		_parallel_download_chunks[index] = chunk
+		_retry_parallel_download_chunk(index, attempt, "не удалось запустить HTTP-запрос")
+
+func _get_response_header_value(headers: PackedStringArray, target_name: String) -> String:
+	for header_line in headers:
+		var separator := header_line.find(":")
+		if separator < 0:
+			continue
+		var name := header_line.substr(0, separator).strip_edges().to_lower()
+		if name == target_name.to_lower():
+			return header_line.substr(separator + 1).strip_edges()
+	return ""
+
+func _on_parallel_chunk_completed(
+	result: int,
+	response_code: int,
+	headers: PackedStringArray,
+	_body: PackedByteArray,
+	index: int,
+	attempt: int
+) -> void:
+	if not _parallel_download_active or index < 0 or index >= _parallel_download_chunks.size():
+		return
+
+	var chunk: Dictionary = _parallel_download_chunks[index]
+	if int(chunk.get("attempt", -1)) != attempt or bool(chunk.get("completed", false)):
+		return
+
+	var start_byte := int(chunk.get("start", 0))
+	var end_byte := int(chunk.get("end", 0))
+	var expected_bytes := int(chunk.get("expected_bytes", 0))
+	var part_path := str(chunk.get("path", ""))
+	var expected_range := "bytes %d-%d/%d" % [start_byte, end_byte, _parallel_download_total_bytes]
+	var received_range := _get_response_header_value(headers, "Content-Range").to_lower()
+
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 206:
+		if received_range != expected_range.to_lower():
+			_fallback_to_single_download("сервер вернул другой диапазон байтов")
+			return
+		var part_file := FileAccess.open(part_path, FileAccess.READ)
+		var actual_part_size := part_file.get_length() if part_file != null else -1
+		if part_file != null:
+			part_file.close()
+		if actual_part_size != expected_bytes:
+			_retry_parallel_download_chunk(index, attempt, "размер полученной части не совпал")
+			return
+	else:
+		if response_code == 200 or response_code == 416:
+			_fallback_to_single_download("сервер не подтвердил частичную загрузку")
+			return
+		_retry_parallel_download_chunk(index, attempt, "ошибка сети или ответа сервера")
+		return
+
+	var request := chunk.get("request") as HTTPRequest
+	if is_instance_valid(request):
+		request.queue_free()
+	chunk["request"] = null
+	chunk["completed"] = true
+	_parallel_download_chunks[index] = chunk
+	_parallel_download_completed_chunks += 1
+	if _parallel_download_completed_chunks >= _parallel_download_chunks.size():
+		_merge_parallel_download_chunks()
+
+func _retry_parallel_download_chunk(index: int, attempt: int, reason: String) -> void:
+	if not _parallel_download_active or index < 0 or index >= _parallel_download_chunks.size():
+		return
+	var chunk: Dictionary = _parallel_download_chunks[index]
+	var request := chunk.get("request") as HTTPRequest
+	if is_instance_valid(request):
+		request.cancel_request()
+		request.queue_free()
+	chunk["request"] = null
+	_parallel_download_chunks[index] = chunk
+	var part_path := str(chunk.get("path", ""))
+	if FileAccess.file_exists(part_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
+
+	if attempt < DOWNLOAD_CHUNK_RETRIES:
+		_start_parallel_download_chunk(index, attempt + 1)
+	else:
+		_fallback_to_single_download("не удалось загрузить одну из частей: %s" % reason)
+
+func _fallback_to_single_download(reason: String) -> void:
+	if not _parallel_download_active and _parallel_download_chunks.is_empty():
+		return
+	push_warning("Parallel range download fallback: %s" % reason)
+	_clear_parallel_downloads(true)
+	loading_label.text = "ПЕРЕКЛЮЧЕНИЕ НА ОБЫЧНУЮ ЗАГРУЗКУ…"
+	loading_details_label.text = "СОЕДИНЕНИЕ ПЕРЕЗАПУСКАЕТСЯ В ОДИН ПОТОК"
+	_reset_loading_metrics()
+	_start_single_content_download()
+
+func _clear_parallel_downloads(remove_files: bool) -> void:
+	for chunk in _parallel_download_chunks:
+		var request := chunk.get("request") as HTTPRequest
+		if is_instance_valid(request):
+			request.cancel_request()
+			request.queue_free()
+		if remove_files:
+			var part_path := str(chunk.get("path", ""))
+			if not part_path.is_empty() and FileAccess.file_exists(part_path):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
+	_parallel_download_chunks.clear()
+	_parallel_download_active = false
+	_parallel_download_merge_active = false
+	_parallel_download_total_bytes = 0
+	_parallel_download_completed_chunks = 0
+	_parallel_merge_bytes = 0
+
+func _merge_parallel_download_chunks() -> void:
+	if not _parallel_download_active or _parallel_download_merge_active:
+		return
+	_parallel_download_active = false
+	_parallel_download_merge_active = true
+	_parallel_merge_bytes = 0
+	loading_label.text = "СОБИРАЕМ ПАКЕТ РЕСУРСОВ…"
+	loading_details_label.text = "ОБЪЕДИНЕНИЕ ЗАГРУЖЕННЫХ ЧАСТЕЙ"
+	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: ГОТОВО"
+	loading_eta_label.text = "ПРОВЕРКА ЦЕЛОСТНОСТИ…"
+
+	if FileAccess.file_exists(CONTENT_TEMP_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
+	var output := FileAccess.open(CONTENT_TEMP_PATH, FileAccess.WRITE)
+	if output == null:
+		_fallback_to_single_download("не удалось создать итоговый файл")
+		return
+
+	for chunk in _parallel_download_chunks:
+		var part_path := str(chunk.get("path", ""))
+		var source := FileAccess.open(part_path, FileAccess.READ)
+		if source == null or source.get_length() != int(chunk.get("expected_bytes", 0)):
+			if source != null:
+				source.close()
+			output.close()
+			_fallback_to_single_download("одна из частей не сохранилась")
+			return
+
+		while source.get_position() < source.get_length():
+			var bytes_left := source.get_length() - source.get_position()
+			var read_size := mini(DOWNLOAD_BUFFER_SIZE * 4, bytes_left)
+			var buffer := source.get_buffer(read_size)
+			if buffer.is_empty():
+				source.close()
+				output.close()
+				_fallback_to_single_download("ошибка чтения временной части")
+				return
+			output.store_buffer(buffer)
+			_parallel_merge_bytes += buffer.size()
+			await get_tree().process_frame
+		source.close()
+
+	output.flush()
+	output.close()
+	var merged_file := FileAccess.open(CONTENT_TEMP_PATH, FileAccess.READ)
+	var merged_size := merged_file.get_length() if merged_file != null else -1
+	if merged_file != null:
+		merged_file.close()
+	if merged_size != _parallel_download_total_bytes:
+		_fallback_to_single_download("итоговый размер пакета не совпал")
+		return
+
+	for chunk in _parallel_download_chunks:
+		var part_path := str(chunk.get("path", ""))
+		if FileAccess.file_exists(part_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
+	_parallel_download_chunks.clear()
+	_parallel_download_merge_active = false
+	await _on_content_downloaded(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), PackedByteArray())
+
+func _start_single_content_download() -> void:
+	_clear_parallel_downloads(true)
+	if is_instance_valid(download_request):
+		download_request.queue_free()
+	download_request = null
 	var temp_absolute := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
 	if FileAccess.file_exists(CONTENT_TEMP_PATH):
 		DirAccess.remove_absolute(temp_absolute)
 	download_request = HTTPRequest.new()
-	download_request.timeout = 180.0
+	download_request.timeout = 0.0
+	download_request.use_threads = true
+	download_request.download_chunk_size = DOWNLOAD_BUFFER_SIZE
 	download_request.download_file = temp_absolute
 	add_child(download_request)
 	download_request.request_completed.connect(_on_content_downloaded)
 	_loading_tracks_file_download = true
 	_reset_loading_metrics()
-	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ И ОБНОВЛЕНИЙ…"
+	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ · ОДИН ПОТОК"
 	loading_details_label.text = "ОЖИДАНИЕ ДАННЫХ О РАЗМЕРЕ ПАКЕТА"
 	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
 	loading_eta_label.text = "ОСТАЛОСЬ: рассчитываем…"
 	loading_bar.value = 0.0
-	var err := download_request.request(_pending_content_url)
+	var err := download_request.request(_pending_content_url, PackedStringArray(["Accept-Encoding: identity"]))
 	if err != OK:
 		_download_failed("Не удалось начать загрузку. Проверь интернет.")
 
 func _on_content_downloaded(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	_loading_tracks_file_download = false
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200 or not FileAccess.file_exists(CONTENT_TEMP_PATH):
 		_try_cached_content_or_fail("Загрузка обновления не удалась (HTTP %d)." % response_code)
 		return
+
+	var temporary := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
+	var downloaded_file := FileAccess.open(CONTENT_TEMP_PATH, FileAccess.READ)
+	var actual_size := downloaded_file.get_length() if downloaded_file != null else -1
+	if downloaded_file != null:
+		downloaded_file.close()
+	if _pending_content_size_bytes > 0 and actual_size != _pending_content_size_bytes:
+		DirAccess.remove_absolute(temporary)
+		_try_cached_content_or_fail("Размер загруженного пакета не совпал с манифестом.")
+		return
+
+	if not _pending_content_sha256.is_empty():
+		loading_label.text = "ПРОВЕРКА SHA-256…"
+		loading_details_label.text = "СРАВНЕНИЕ КОНТРОЛЬНОЙ СУММЫ ПАКЕТА"
+		loading_speed_label.text = "СКОРОСТЬ: —"
+		loading_eta_label.text = "ПРОВЕРКА ЦЕЛОСТНОСТИ…"
+		var actual_sha256 := FileAccess.get_sha256(temporary).to_lower()
+		if actual_sha256.is_empty() or actual_sha256 != _pending_content_sha256:
+			DirAccess.remove_absolute(temporary)
+			_try_cached_content_or_fail("Контрольная сумма пакета не совпала. Повторите загрузку.")
+			return
+
 	loading_bar.value = 100.0
 	loading_label.text = "ПРОВЕРКА ИГРОВЫХ РЕСУРСОВ…"
-	loading_details_label.text = "ЗАГРУЗКА ЗАВЕРШЕНА: %s" % _format_data_size(download_request.get_downloaded_bytes())
+	loading_details_label.text = "ЗАГРУЗКА ЗАВЕРШЕНА: %s" % _format_data_size(maxi(actual_size, 0))
 	loading_speed_label.text = "СКОРОСТЬ: 100%"
 	loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 	if not ProjectSettings.load_resource_pack(CONTENT_TEMP_PATH, true):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
+		DirAccess.remove_absolute(temporary)
 		_try_cached_content_or_fail("Пакет обновления повреждён. Старая версия сохранена.")
 		return
+
 	var destination := ProjectSettings.globalize_path(CONTENT_PATH)
-	var temporary := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
 	if FileAccess.file_exists(CONTENT_PATH):
 		DirAccess.remove_absolute(destination)
 	var rename_error := DirAccess.rename_absolute(temporary, destination)
 	if rename_error != OK:
 		_download_failed("Не удалось сохранить обновление на устройстве.")
 		return
+
 	var version_file := FileAccess.open(CONTENT_VERSION_PATH, FileAccess.WRITE)
 	if version_file != null:
 		version_file.store_string(_pending_content_version)
 		version_file.close()
 	if is_instance_valid(download_request):
 		download_request.queue_free()
+	download_request = null
+	_clear_parallel_downloads(true)
 	_start_world()
 
 func _try_cached_content_or_fail(message: String) -> void:
+	_loading_tracks_file_download = false
+	_clear_parallel_downloads(true)
 	if is_instance_valid(download_request):
 		download_request.queue_free()
+	download_request = null
 	if FileAccess.file_exists(CONTENT_PATH) and ProjectSettings.load_resource_pack(CONTENT_PATH, true):
 		loading_label.text = "НЕТ СОЕДИНЕНИЯ — ЗАПУСКАЕТСЯ СОХРАНЁННАЯ ВЕРСИЯ"
 		loading_details_label.text = "ИСПОЛЬЗУЕМ РАНЕЕ ЗАГРУЖЕННЫЕ РЕСУРСЫ"
@@ -1471,13 +1841,14 @@ func _download_failed(message: String) -> void:
 	# The APK already contains the complete base world. A failed optional
 	# content update must never trap the player in the menu or add retry buttons.
 	loading_active = false
+	_loading_tracks_file_download = false
+	_clear_parallel_downloads(true)
 	if is_instance_valid(download_request):
 		download_request.queue_free()
 	download_request = null
 	push_warning("%s Запускается встроенная версия мира." % message)
 	loading_label.text = "ЗАПУСК ВСТРОЕННОГО МИРА…"
 	loading_bar.value = 100.0
-	_loading_tracks_file_download = false
 	loading_details_label.text = "СЕТЕВОЙ ПАКЕТ НЕ НУЖЕН — ИСПОЛЬЗУЕМ ВСТРОЕННУЮ ВЕРСИЮ"
 	loading_speed_label.text = "СКОРОСТЬ: —"
 	loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
