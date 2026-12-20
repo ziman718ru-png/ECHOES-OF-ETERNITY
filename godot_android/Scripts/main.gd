@@ -1468,15 +1468,25 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 			saved_version = version_file.get_as_text().strip_edges()
 			version_file.close()
 	if saved_version == remote_version and FileAccess.file_exists(CONTENT_PATH):
-		if ProjectSettings.load_resource_pack(CONTENT_PATH, true):
+		var cached_file := FileAccess.open(CONTENT_PATH, FileAccess.READ)
+		var cached_size := cached_file.get_length() if cached_file != null else -1
+		if cached_file != null:
+			cached_file.close()
+		var cache_matches_manifest := cached_size >= 0
+		if _pending_content_size_bytes > 0:
+			cache_matches_manifest = cache_matches_manifest and cached_size == _pending_content_size_bytes
+		if cache_matches_manifest and not _pending_content_sha256.is_empty():
+			var cached_sha256 := FileAccess.get_sha256(ProjectSettings.globalize_path(CONTENT_PATH)).to_lower()
+			cache_matches_manifest = cached_sha256 == _pending_content_sha256
+		if cache_matches_manifest and ProjectSettings.load_resource_pack(CONTENT_PATH, true):
 			loading_bar.value = 100.0
 			loading_label.text = "РЕСУРСЫ УЖЕ ОБНОВЛЕНЫ"
-			loading_details_label.text = "АКТУАЛЬНЫЙ ПАКЕТ УЖЕ СОХРАНЁН НА УСТРОЙСТВЕ"
+			loading_details_label.text = "ПАКЕТ ПРОВЕРЕН И СОХРАНЁН НА УСТРОЙСТВЕ"
 			loading_speed_label.text = "СКОРОСТЬ: —"
 			loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 			_start_world()
 			return
-		push_warning("Cached resource pack is invalid; downloading a clean copy.")
+		push_warning("Cached resource pack did not match the manifest; downloading a verified copy.")
 	_start_content_download()
 
 func _start_content_download() -> void:
@@ -1509,7 +1519,7 @@ func _start_parallel_content_download() -> void:
 	_parallel_download_completed_chunks = 0
 	_parallel_merge_bytes = 0
 
-	var version_tag := _pending_content_version.substr(0, 16)
+	var version_tag := _pending_content_sha256.substr(0, 16) if _pending_content_sha256.length() >= 16 else _pending_content_version.substr(0, 16)
 	var chunk_count := mini(
 		PARALLEL_DOWNLOAD_STREAMS,
 		maxi(2, int(ceil(float(_pending_content_size_bytes) / float(8 * 1024 * 1024))))
