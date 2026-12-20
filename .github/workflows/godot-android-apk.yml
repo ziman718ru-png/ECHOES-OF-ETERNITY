@@ -29,10 +29,9 @@ jobs:
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout the exact source commit shared with Windows
+      - name: Checkout the commit from this workflow event
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
           fetch-depth: 1
 
       - name: Verify repository and project inputs
