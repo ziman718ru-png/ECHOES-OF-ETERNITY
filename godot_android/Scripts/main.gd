@@ -10,8 +10,8 @@ const PARALLEL_DOWNLOAD_STREAMS := 4
 const DOWNLOAD_RANGE_MIN_SIZE := 8 * 1024 * 1024
 const DOWNLOAD_CHUNK_RETRIES := 2
 const DOWNLOAD_BUFFER_SIZE := 512 * 1024
-const DOWNLOAD_CHUNK_TIMEOUT := 90.0
-const DOWNLOAD_SINGLE_TIMEOUT := 180.0
+const DOWNLOAD_CHUNK_TIMEOUT := 180.0
+const DOWNLOAD_SINGLE_TIMEOUT := 600.0
 const DOWNLOAD_RETRY_DELAY := 1.5
 
 var player: Node3D
@@ -1772,7 +1772,7 @@ func _start_single_content_download() -> void:
 	loading_bar.value = 0.0
 	var err := download_request.request(_pending_content_url, PackedStringArray(["Accept-Encoding: identity"]))
 	if err != OK:
-		_download_failed("Не удалось начать загрузку. Проверь интернет.")
+		_retry_single_content_download("Не удалось начать загрузку (код %d)." % err)
 
 func _on_content_downloaded(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 	_loading_tracks_file_download = false
