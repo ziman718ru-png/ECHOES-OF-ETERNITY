@@ -236,7 +236,7 @@ jobs:
           asset_path = Path("build-output") / asset_name
           asset_path.write_bytes(content_bytes)
           manifest = {
-              "version": source_commit,
+              "version": f"{source_commit}-{content_sha256[:16]}",
               "commit": source_commit,
               "url": f"https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/{asset_name}",
               "size_bytes": len(content_bytes),
@@ -257,7 +257,7 @@ jobs:
           content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
           asset_name = Path(manifest["url"]).name
           asset_path = Path("build-output") / asset_name
-          assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
+          assert manifest["version"] == f'{os.environ["GITHUB_SHA"]}-{manifest["sha256"][:16]}', "Content version does not match the PCK hash"
           assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
           assert content_path.is_file(), "Shared content pack is missing"
           assert asset_path.is_file(), "Immutable shared content asset is missing"
