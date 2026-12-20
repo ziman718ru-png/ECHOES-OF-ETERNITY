@@ -1074,7 +1074,8 @@ func _begin_resource_download() -> void:
 	download_request.timeout = 45.0
 	add_child(download_request)
 	download_request.request_completed.connect(_on_manifest_downloaded)
-	var err := download_request.request(CONTENT_MANIFEST_URL)
+	var manifest_url := CONTENT_MANIFEST_URL + "?v=" + str(Time.get_unix_time_from_system())
+	var err := download_request.request(manifest_url)
 	if err != OK:
 		_download_failed("Не удалось проверить обновления. Проверь интернет.")
 
