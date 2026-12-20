@@ -213,12 +213,19 @@ func _ready() -> void:
 		_open_quest_journal()
 		var completed_state_visible := quest_journal_panel.visible and quest_detail_status.text.contains("ЗАВЕРШЕНО")
 		_close_quest_journal()
-		if assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible:
+		var fullscreen_handler_ready := has_method("_toggle_fullscreen")
+		_open_pause_menu()
+		var pause_opens := get_tree().paused and is_instance_valid(_pause_menu_layer)
+		_close_pause_menu()
+		await get_tree().process_frame
+		var pause_closes := not get_tree().paused and _pause_menu_layer == null
+		if assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible and fullscreen_handler_ready and pause_opens and pause_closes:
 			print("QUEST_REWARD_AUTO_GRANT_OK gold=", player_gold, " xp=", player_adventure_xp, " seal=", player_inventory.get("wanderer_seal", 0))
 			print("WINDOWS_PC_FEATURES_SMOKE_TEST_OK sway_nodes=", _sway_nodes.size())
+			print("PAUSE_MENU_SMOKE_TEST_OK fullscreen_handler=true")
 		else:
-			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s notebook=%s ctrl=%s/%s journal=%s accepted=%s rewards=%s once=%s completed_ui=%s" % [assets_ok, touch_ui_hidden, notebook_visible, ctrl_releases, ctrl_recaptures, journal_opens, quest_accepted, rewards_auto_granted, rewards_only_once, completed_state_visible])
-		var all_ok := assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible
+			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s notebook=%s ctrl=%s/%s journal=%s accepted=%s rewards=%s once=%s completed_ui=%s fullscreen=%s pause=%s/%s" % [assets_ok, touch_ui_hidden, notebook_visible, ctrl_releases, ctrl_recaptures, journal_opens, quest_accepted, rewards_auto_granted, rewards_only_once, completed_state_visible, fullscreen_handler_ready, pause_opens, pause_closes])
+		var all_ok := assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible and fullscreen_handler_ready and pause_opens and pause_closes
 		get_tree().quit(0 if all_ok else 1)
 		return
 	# CI smoke tests exercise both the imported 3D world and the interactive menu.
