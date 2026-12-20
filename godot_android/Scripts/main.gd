@@ -23,6 +23,10 @@ var info_label: Label
 var joystick: Control
 var loading_label: Label
 var loading_bar: ProgressBar
+var loading_details_label: Label
+var loading_speed_label: Label
+var loading_eta_label: Label
+var loading_stats_panel: VBoxContainer
 var download_request: HTTPRequest
 var _pending_content_version := ""
 var _pending_content_url := ""
@@ -32,11 +36,17 @@ var yaw := 0.0
 var loading_active := false
 var menu_diorama: Node3D
 var _menu_time := 0.0
+var _menu_backdrop_material: ShaderMaterial
+var _menu_serif_font: Font
 var _menu_float_nodes: Array[Node3D] = []
 var _menu_float_origins: Array[Vector3] = []
 var _menu_spin_speeds: Array[float] = []
 var _menu_light: DirectionalLight3D
 var _menu_button_tweens: Dictionary = {}
+var _loading_tracks_file_download := false
+var _loading_last_sample_bytes := 0
+var _loading_last_sample_time := 0.0
+var _loading_smoothed_speed := 0.0
 
 # Tutorial, player vitality and arcane combo-combat state.
 const PLAYER_MAX_HP := 200
@@ -269,7 +279,7 @@ func _ready() -> void:
 		_build_menu()
 		await get_tree().process_frame
 		var version_footer := menu_column.get_child(menu_column.get_child_count() - 3) as Label if is_instance_valid(menu_column) and menu_column.get_child_count() >= 3 else null
-		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8 and version_footer != null and version_footer.text.contains("BUILD 0.3.0"):
+		if is_instance_valid(_menu_backdrop_material) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8 and version_footer != null and version_footer.text.contains("BUILD 0.3.0"):
 			print("MENU_SMOKE_TEST_OK version=0.3.0")
 		else:
 			push_error("MENU_SMOKE_TEST_FAILED")
@@ -380,35 +390,32 @@ func _update_world_sway(delta: float) -> void:
 		node.rotation = origin + Vector3(sin(_sway_clock * 1.15 + phase) * strength, 0.0, cos(_sway_clock * 0.83 + phase) * strength * 0.65)
 
 func _process(delta: float) -> void:
-	if not started and not _menu_float_nodes.is_empty():
+	if not started:
 		_menu_time += delta
-		_menu_background_timer += delta
-		if _menu_background_timer >= 12.0:
-			_menu_background_timer = 0.0
-			_castle_background_active = not _castle_background_active
-			if is_instance_valid(menu_diorama): menu_diorama.visible = not _castle_background_active
-			if is_instance_valid(castle_menu_diorama): castle_menu_diorama.visible = _castle_background_active
-			if _castle_background_active and is_instance_valid(castle_menu_diorama):
-				var castle_camera := castle_menu_diorama.find_child("Camera3D", true, false) as Camera3D
-				if castle_camera != null: castle_camera.make_current()
-			elif is_instance_valid(menu_diorama):
-				var island_camera := menu_diorama.find_child("Camera3D", true, false) as Camera3D
-				if island_camera != null: island_camera.make_current()
-		for i in range(_menu_float_nodes.size()):
-			var floating_node: Node3D = _menu_float_nodes[i]
-			if is_instance_valid(floating_node):
-				floating_node.rotation.y += delta * _menu_spin_speeds[i]
-				floating_node.position.y = _menu_float_origins[i].y + sin(_menu_time * 1.15 + float(i) * 1.63) * 0.13
-		if is_instance_valid(_menu_light):
-			_menu_light.light_energy = 1.28 + sin(_menu_time * 0.7) * 0.08
-	if loading_active and is_instance_valid(download_request):
-		var total := download_request.get_body_size()
-		var received := download_request.get_downloaded_bytes()
-		if total > 0:
-			loading_bar.value = clampf(float(received) / float(total) * 100.0, 0.0, 99.0)
-			loading_label.text = "Загрузка ресурсов: %d%%" % int(loading_bar.value)
-		else:
-			loading_label.text = "Подключение к серверу ресурсов…"
+		if is_instance_valid(_menu_backdrop_material):
+			_menu_backdrop_material.set_shader_parameter("time", _menu_time)
+		if not _menu_float_nodes.is_empty():
+			_menu_background_timer += delta
+			if _menu_background_timer >= 12.0:
+				_menu_background_timer = 0.0
+				_castle_background_active = not _castle_background_active
+				if is_instance_valid(menu_diorama): menu_diorama.visible = not _castle_background_active
+				if is_instance_valid(castle_menu_diorama): castle_menu_diorama.visible = _castle_background_active
+				if _castle_background_active and is_instance_valid(castle_menu_diorama):
+					var castle_camera := castle_menu_diorama.find_child("Camera3D", true, false) as Camera3D
+					if castle_camera != null: castle_camera.make_current()
+				elif is_instance_valid(menu_diorama):
+					var island_camera := menu_diorama.find_child("Camera3D", true, false) as Camera3D
+					if island_camera != null: island_camera.make_current()
+			for i in range(_menu_float_nodes.size()):
+				var floating_node: Node3D = _menu_float_nodes[i]
+				if is_instance_valid(floating_node):
+					floating_node.rotation.y += delta * _menu_spin_speeds[i]
+					floating_node.position.y = _menu_float_origins[i].y + sin(_menu_time * 1.15 + float(i) * 1.63) * 0.13
+			if is_instance_valid(_menu_light):
+				_menu_light.light_energy = 1.28 + sin(_menu_time * 0.7) * 0.08
+	if loading_active:
+		_update_loading_progress()
 	if started:
 		_update_world_sway(delta)
 		_update_dynamic_quality(delta)
@@ -539,109 +546,204 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
 
 func _build_menu() -> void:
-	_build_menu_diorama()
-	_build_castle_menu_diorama()
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
 	add_child(menu_layer)
 
+	var root_control := Control.new()
+	root_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_layer.add_child(root_control)
+
 	var backdrop := ColorRect.new()
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var gradient_shader := Shader.new()
-	gradient_shader.code = """
+	var landscape_shader := Shader.new()
+	landscape_shader.code = """
 shader_type canvas_item;
 uniform float time = 0.0;
+
+float hash12(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+	float value = 0.0;
+	float amplitude = 0.5;
+	for (int i = 0; i < 4; i++) {
+		value += noise2(p) * amplitude;
+		p *= 2.03;
+		amplitude *= 0.5;
+	}
+	return value;
+}
+
+float pine_layer(float x, float y, float count, float base_y, float min_h, float max_h) {
+	float cell_x = x * count;
+	float cell = floor(cell_x);
+	float local_x = fract(cell_x) - 0.5;
+	float tree_height = mix(min_h, max_h, hash12(vec2(cell, count * 1.73)));
+	float tree_top = base_y - tree_height;
+	float along_tree = clamp((y - tree_top) / tree_height, 0.0, 1.0);
+	float half_width = mix(0.012, 0.46, along_tree);
+	float shape = 1.0 - smoothstep(half_width, half_width + 0.018, abs(local_x));
+	float vertical = smoothstep(tree_top - 0.012, tree_top + 0.012, y);
+	vertical *= 1.0 - smoothstep(base_y - 0.012, base_y + 0.012, y);
+	return shape * vertical;
+}
+
 void fragment() {
 	vec2 uv = UV;
-	vec3 upper = vec3(0.19, 0.10, 0.26);
-	vec3 middle = vec3(0.60, 0.22, 0.37);
-	vec3 lower = vec3(0.96, 0.48, 0.31);
-	vec3 gradient = mix(upper, middle, smoothstep(0.02, 0.68, uv.y));
-	gradient = mix(gradient, lower, smoothstep(0.48, 1.0, uv.y));
-	float warm_glow = exp(-distance(uv, vec2(0.48, 0.43)) * 4.2) * 0.22;
-	float side_glow = exp(-distance(uv, vec2(0.83, 0.63)) * 6.0) * 0.09;
-	gradient += vec3(1.0, 0.39, 0.25) * warm_glow;
-	gradient += vec3(0.46, 0.30, 0.66) * side_glow;
-	float vignette = 1.0 - smoothstep(0.25, 0.98, distance(uv, vec2(0.5, 0.48)));
-	COLOR = vec4(gradient, 0.53 * vignette);
+	float fine_noise = fbm(vec2(uv.x * 8.0, uv.y * 11.0));
+
+	vec3 sky_top = vec3(0.96, 0.63, 0.39);
+	vec3 sky_horizon = vec3(1.00, 0.72, 0.49);
+	vec3 sky_rose = vec3(0.91, 0.43, 0.43);
+	vec3 color = mix(sky_top, sky_horizon, smoothstep(0.02, 0.44, uv.y));
+	color = mix(color, sky_rose, smoothstep(0.30, 0.72, uv.y) * 0.48);
+
+	float sun_glow = exp(-distance(uv, vec2(0.69, 0.29)) * 5.2) * 0.28;
+	color += vec3(1.0, 0.49, 0.24) * sun_glow;
+
+	vec2 cloud_uv = vec2(uv.x * 4.2 + time * 0.006, uv.y * 15.0 + 1.7);
+	float cloud_noise = fbm(cloud_uv);
+	float cloud_band = 1.0 - smoothstep(0.20, 0.39, uv.y);
+	float clouds = smoothstep(0.60, 0.79, cloud_noise) * cloud_band;
+	clouds *= 0.44;
+	color = mix(color, vec3(1.0, 0.84, 0.64), clouds);
+
+	float distant_peak = exp(-pow((uv.x - 0.68) * 5.1, 2.0)) * 0.205;
+	distant_peak += exp(-pow((uv.x - 0.48) * 8.0, 2.0)) * 0.070;
+	float mountain_ridge = 0.445 - distant_peak + (fbm(vec2(uv.x * 5.2, 2.1)) - 0.5) * 0.055;
+	float mountain_mask = smoothstep(mountain_ridge - 0.004, mountain_ridge + 0.004, uv.y);
+	vec3 mountain_color = mix(vec3(0.88, 0.27, 0.31), vec3(0.64, 0.20, 0.34), smoothstep(0.25, 0.62, uv.y));
+	color = mix(color, mountain_color, mountain_mask);
+
+	float ridge_2 = 0.505 + (fbm(vec2(uv.x * 7.8, 4.4)) - 0.5) * 0.040;
+	float ridge_2_mask = smoothstep(ridge_2 - 0.008, ridge_2 + 0.008, uv.y);
+	color = mix(color, vec3(0.36, 0.16, 0.36), ridge_2_mask);
+
+	float far_forest = pine_layer(uv.x, uv.y, 48.0, 0.565, 0.060, 0.145);
+	far_forest = max(far_forest, pine_layer(uv.x + 0.018, uv.y, 66.0, 0.575, 0.035, 0.095));
+	color = mix(color, vec3(0.29, 0.105, 0.31), far_forest);
+
+	float mid_forest = pine_layer(uv.x + 0.013, uv.y, 34.0, 0.775, 0.14, 0.29);
+	mid_forest = max(mid_forest, pine_layer(uv.x - 0.021, uv.y, 52.0, 0.795, 0.10, 0.22));
+	color = mix(color, vec3(0.105, 0.055, 0.16), mid_forest);
+
+	float foreground = pine_layer(uv.x + 0.027, uv.y, 25.0, 1.04, 0.27, 0.49);
+	foreground = max(foreground, pine_layer(uv.x - 0.016, uv.y, 43.0, 1.03, 0.19, 0.37));
+	color = mix(color, vec3(0.055, 0.045, 0.105), foreground);
+
+	float valley_darkening = smoothstep(0.72, 1.0, uv.y) * 0.48;
+	color = mix(color, vec3(0.075, 0.055, 0.12), valley_darkening);
+
+	float mist = exp(-pow((uv.y - 0.57) * 20.0, 2.0)) * 0.15;
+	color = mix(color, vec3(0.72, 0.34, 0.43), mist);
+
+	float left_shade = 1.0 - smoothstep(0.02, 0.68, uv.x);
+	color = mix(color, vec3(0.12, 0.075, 0.13), left_shade * 0.46);
+
+	float vignette = 1.0 - smoothstep(0.48, 1.02, distance(uv, vec2(0.50, 0.47)));
+	color *= mix(0.70, 1.0, vignette);
+	color += vec3(0.018, 0.012, 0.008) * (fine_noise - 0.5);
+	COLOR = vec4(color, 1.0);
 }
 """
-	var gradient_material := ShaderMaterial.new()
-	gradient_material.shader = gradient_shader
-	backdrop.material = gradient_material
-	menu_layer.add_child(backdrop)
+	_menu_backdrop_material = ShaderMaterial.new()
+	_menu_backdrop_material.shader = landscape_shader
+	backdrop.material = _menu_backdrop_material
+	root_control.add_child(backdrop)
 
-	var center := CenterContainer.new()
-	center.anchor_left = 0.5
-	center.anchor_right = 0.5
-	center.anchor_top = 0.5
-	center.anchor_bottom = 0.5
-	center.offset_left = -195
-	center.offset_right = 195
-	center.offset_top = -270
-	center.offset_bottom = 220
-	menu_layer.add_child(center)
+	_menu_serif_font = SystemFont.new()
+	(_menu_serif_font as SystemFont).font_names = PackedStringArray(["Georgia", "Noto Serif", "Liberation Serif", "serif"])
 
-	var column := VBoxContainer.new()
-	menu_column = column
-	column.custom_minimum_size = Vector2(minf(370.0, get_viewport().get_visible_rect().size.x - 42.0), 0.0)
-	column.add_theme_constant_override("separation", 9)
-	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	center.add_child(column)
-
-	var eyebrow := Label.new()
-	eyebrow.text = "A FANTASY ADVENTURE"
-	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	eyebrow.add_theme_font_size_override("font_size", 12)
-	eyebrow.add_theme_color_override("font_color", Color(1.0, 0.83, 0.77, 0.92))
-	column.add_child(eyebrow)
+	var top_kicker := Label.new()
+	top_kicker.text = "A FANTASY ADVENTURE"
+	top_kicker.anchor_left = 0.038
+	top_kicker.anchor_right = 0.70
+	top_kicker.anchor_top = 0.065
+	top_kicker.anchor_bottom = 0.105
+	top_kicker.add_theme_font_size_override("font_size", 12)
+	top_kicker.add_theme_color_override("font_color", Color(1.0, 0.90, 0.78, 0.93))
+	top_kicker.add_theme_constant_override("shadow_offset_x", 1)
+	top_kicker.add_theme_constant_override("shadow_offset_y", 1)
+	top_kicker.add_theme_font_override("font", _menu_serif_font)
+	root_control.add_child(top_kicker)
 
 	var title := Label.new()
-	title.text = "ECHOES OF\nETERNITY"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 39)
-	title.add_theme_color_override("font_color", Color(1.0, 0.91, 0.82))
-	title.add_theme_color_override("font_shadow_color", Color(0.22, 0.09, 0.17, 0.8))
+	title.text = "ECHOES OF ETERNITY"
+	title.anchor_left = 0.035
+	title.anchor_right = 0.77
+	title.anchor_top = 0.09
+	title.anchor_bottom = 0.205
+	title.add_theme_font_size_override("font_size", 42)
+	title.add_theme_color_override("font_color", Color(1.0, 0.95, 0.86, 0.98))
+	title.add_theme_color_override("font_shadow_color", Color(0.20, 0.10, 0.14, 0.78))
 	title.add_theme_constant_override("shadow_offset_x", 2)
 	title.add_theme_constant_override("shadow_offset_y", 3)
-	column.add_child(title)
+	title.add_theme_font_override("font", _menu_serif_font)
+	root_control.add_child(title)
+
+	var title_rule := ColorRect.new()
+	title_rule.anchor_left = 0.04
+	title_rule.anchor_right = 0.33
+	title_rule.anchor_top = 0.205
+	title_rule.anchor_bottom = 0.209
+	title_rule.color = Color(1.0, 0.89, 0.76, 0.82)
+	title_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_control.add_child(title_rule)
 
 	var tagline := Label.new()
 	tagline.text = "THE WORLD REMEMBERS"
-	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tagline.add_theme_font_size_override("font_size", 10)
-	tagline.add_theme_color_override("font_color", Color(0.98, 0.75, 0.68, 0.9))
-	column.add_child(tagline)
+	tagline.anchor_left = 0.04
+	tagline.anchor_right = 0.48
+	tagline.anchor_top = 0.225
+	tagline.anchor_bottom = 0.265
+	tagline.add_theme_font_size_override("font_size", 11)
+	tagline.add_theme_color_override("font_color", Color(1.0, 0.82, 0.72, 0.90))
+	tagline.add_theme_font_override("font", _menu_serif_font)
+	root_control.add_child(tagline)
 
-	var divider := ColorRect.new()
-	divider.custom_minimum_size = Vector2(70, 2)
-	divider.color = Color(1.0, 0.78, 0.65, 0.86)
-	divider.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.add_child(divider)
+	var column := VBoxContainer.new()
+	menu_column = column
+	column.anchor_left = 0.04
+	column.anchor_right = 0.04
+	column.anchor_top = 0.465
+	column.anchor_bottom = 0.91
+	column.offset_right = 282.0
+	column.add_theme_constant_override("separation", 6)
+	column.alignment = BoxContainer.ALIGNMENT_BEGIN
+	root_control.add_child(column)
 
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 5
-	column.add_child(gap)
-
-	var new_game := _make_button("НОВОЕ ПУТЕШЕСТВИЕ")
-	new_game.custom_minimum_size = Vector2(0, 54)
-	new_game.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_menu_button(new_game, true)
-	new_game.pressed.connect(_begin_resource_download)
-	_wire_menu_button_animation(new_game)
-	column.add_child(new_game)
+	var play_button := _make_button("ИГРАТЬ")
+	play_button.custom_minimum_size = Vector2(260.0, 40.0)
+	play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_menu_button(play_button, true)
+	play_button.pressed.connect(_begin_resource_download)
+	_wire_menu_button_animation(play_button)
+	column.add_child(play_button)
 
 	var settings_button := _make_button("НАСТРОЙКИ")
-	settings_button.custom_minimum_size = Vector2(0, 50)
+	settings_button.custom_minimum_size = Vector2(260.0, 40.0)
 	settings_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_menu_button(settings_button, false)
 	settings_button.pressed.connect(_open_menu_settings)
 	_wire_menu_button_animation(settings_button)
 	column.add_child(settings_button)
 
-	var credits_button := _make_button("АВТОРЫ")
-	credits_button.custom_minimum_size = Vector2(0, 50)
+	var credits_button := _make_button("АВТОРЫ И РЕСУРСЫ")
+	credits_button.custom_minimum_size = Vector2(260.0, 40.0)
 	credits_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_menu_button(credits_button, false)
 	credits_button.pressed.connect(_open_credits)
@@ -649,36 +751,83 @@ void fragment() {
 	column.add_child(credits_button)
 
 	var quit_button := _make_button("ВЫЙТИ")
-	quit_button.custom_minimum_size = Vector2(0, 50)
+	quit_button.custom_minimum_size = Vector2(260.0, 40.0)
 	quit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_menu_button(quit_button, false)
 	quit_button.pressed.connect(_exit_game)
 	_wire_menu_button_animation(quit_button)
 	column.add_child(quit_button)
 
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 8.0
+	column.add_child(spacer)
+
 	var footer := Label.new()
-	footer.text = "EARLY ACCESS  •  BUILD 0.3.0  •  DEC 2026"
-	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.text = "EARLY ACCESS  •  BUILD 0.3.0"
 	footer.add_theme_font_size_override("font_size", 10)
-	footer.add_theme_color_override("font_color", Color(1.0, 0.83, 0.76, 0.75))
+	footer.add_theme_color_override("font_color", Color(1.0, 0.86, 0.77, 0.72))
+	footer.add_theme_font_override("font", _menu_serif_font)
 	column.add_child(footer)
 
 	loading_label = Label.new()
-	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	loading_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	loading_label.add_theme_font_size_override("font_size", 13)
-	loading_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.87))
+	loading_label.text = "ПОДГОТОВКА МИРА…"
+	loading_label.add_theme_font_size_override("font_size", 14)
+	loading_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.87, 0.98))
+	loading_label.add_theme_font_override("font", _menu_serif_font)
 	loading_label.visible = false
 	column.add_child(loading_label)
 
 	loading_bar = ProgressBar.new()
-	loading_bar.custom_minimum_size = Vector2(0, 10)
-	loading_bar.min_value = 0
-	loading_bar.max_value = 100
-	loading_bar.value = 0
+	loading_bar.custom_minimum_size = Vector2(268.0, 11.0)
+	loading_bar.min_value = 0.0
+	loading_bar.max_value = 100.0
+	loading_bar.value = 0.0
 	loading_bar.show_percentage = true
 	loading_bar.visible = false
+	var bar_background := StyleBoxFlat.new()
+	bar_background.bg_color = Color(0.10, 0.07, 0.12, 0.72)
+	bar_background.border_color = Color(1.0, 0.87, 0.73, 0.36)
+	bar_background.set_border_width_all(1)
+	bar_background.set_corner_radius_all(2)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = Color(1.0, 0.73, 0.48, 0.98)
+	bar_fill.set_corner_radius_all(2)
+	loading_bar.add_theme_stylebox_override("background", bar_background)
+	loading_bar.add_theme_stylebox_override("fill", bar_fill)
 	column.add_child(loading_bar)
+
+	loading_stats_panel = VBoxContainer.new()
+	loading_stats_panel.anchor_left = 0.04
+	loading_stats_panel.anchor_right = 0.04
+	loading_stats_panel.anchor_top = 0.73
+	loading_stats_panel.anchor_bottom = 0.91
+	loading_stats_panel.offset_right = 300.0
+	loading_stats_panel.add_theme_constant_override("separation", 5)
+	loading_stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	loading_stats_panel.visible = false
+	root_control.add_child(loading_stats_panel)
+
+	loading_details_label = Label.new()
+	loading_details_label.add_theme_font_size_override("font_size", 12)
+	loading_details_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.82, 0.92))
+	loading_stats_panel.add_child(loading_details_label)
+
+	loading_speed_label = Label.new()
+	loading_speed_label.add_theme_font_size_override("font_size", 12)
+	loading_speed_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.67, 0.98))
+	loading_stats_panel.add_child(loading_speed_label)
+
+	loading_eta_label = Label.new()
+	loading_eta_label.add_theme_font_size_override("font_size", 12)
+	loading_eta_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.82, 0.88))
+	loading_stats_panel.add_child(loading_eta_label)
+
+	loading_details_label.text = "ОБЪЁМ ДАННЫХ: определяется"
+	loading_speed_label.text = "СКОРОСТЬ: 0,00 МБ/с"
+	loading_eta_label.text = "ОСТАЛОСЬ: —"
+	_reset_loading_metrics()
+
+
 
 func _build_menu_diorama() -> void:
 	menu_diorama = Node3D.new()
@@ -882,36 +1031,40 @@ func _add_menu_mesh(parent: Node3D, mesh: Mesh, position_value: Vector3, materia
 	return mesh_node
 
 func _style_menu_button(button: Button, primary: bool) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_font_override("font", _menu_serif_font)
+	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_color_override("font_color", Color(1.0, 0.93, 0.84, 0.84) if not primary else Color(1.0, 0.98, 0.90, 0.98))
+	button.add_theme_color_override("font_hover_color", Color(1.0, 0.79, 0.57, 1.0))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.98, 0.92, 1.0))
+	button.add_theme_color_override("font_focus_color", Color(1.0, 0.82, 0.64, 1.0))
+
 	var normal := StyleBoxFlat.new()
-	normal.set_border_width_all(1)
-	normal.set_corner_radius_all(2)
-	normal.content_margin_left = 14
-	normal.content_margin_right = 14
-	normal.content_margin_top = 8
-	normal.content_margin_bottom = 8
-	if primary:
-		normal.bg_color = Color(0.97, 0.88, 0.79, 0.96)
-		normal.border_color = Color(1.0, 0.96, 0.88, 1.0)
-		button.add_theme_color_override("font_color", Color(0.19, 0.12, 0.17))
-		button.add_theme_color_override("font_hover_color", Color(0.12, 0.08, 0.13))
-	else:
-		normal.bg_color = Color(0.22, 0.13, 0.19, 0.20)
-		normal.border_color = Color(1.0, 0.88, 0.80, 0.72)
-		button.add_theme_color_override("font_color", Color(1.0, 0.91, 0.85))
-		button.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.94))
+	normal.bg_color = Color(0.07, 0.045, 0.10, 0.0)
+	normal.border_color = Color(1.0, 0.91, 0.82, 0.54)
+	normal.set_border_width_all(0)
+	normal.border_width_bottom = 1
+	normal.set_corner_radius_all(0)
+	normal.content_margin_left = 0.0
+	normal.content_margin_right = 0.0
+	normal.content_margin_top = 4.0
+	normal.content_margin_bottom = 7.0
+
 	var hover := normal.duplicate() as StyleBoxFlat
-	if primary:
-		hover.bg_color = Color(1.0, 0.95, 0.88, 1.0)
-	else:
-		hover.bg_color = Color(0.85, 0.60, 0.55, 0.30)
-		hover.border_color = Color(1.0, 0.96, 0.89, 1.0)
+	hover.bg_color = Color(0.11, 0.065, 0.12, 0.26)
+	hover.border_color = Color(1.0, 0.81, 0.65, 0.98)
 	var pressed := hover.duplicate() as StyleBoxFlat
-	pressed.bg_color = hover.bg_color.darkened(0.08)
+	pressed.bg_color = Color(0.15, 0.075, 0.12, 0.40)
+	pressed.border_color = Color(1.0, 0.92, 0.82, 1.0)
+
 	button.add_theme_stylebox_override("normal", normal)
 	button.add_theme_stylebox_override("hover", hover)
 	button.add_theme_stylebox_override("pressed", pressed)
 	button.add_theme_stylebox_override("focus", hover)
-	button.add_theme_font_size_override("font_size", 15)
+
+
 
 func _wire_menu_button_animation(button: Button) -> void:
 	button.pivot_offset = button.size * 0.5
@@ -949,52 +1102,81 @@ func _on_menu_button_released(button: Button) -> void:
 func _play_ui_sound(kind: String = "click") -> void:
 	var sample_rate := 22050
 	var duration := 0.075
-	var start_frequency := 330.0
-	var end_frequency := 230.0
-	var volume := 0.16
+	var start_frequency := 360.0
+	var end_frequency := 235.0
+	var volume := 0.12
+	var second_frequency := 0.0
+	var noise_amount := 0.0
+
 	match kind:
 		"hover":
-			duration = 0.055
-			start_frequency = 760.0
-			end_frequency = 980.0
-			volume = 0.075
-		"confirm":
-			duration = 0.16
-			start_frequency = 520.0
+			duration = 0.060
+			start_frequency = 690.0
 			end_frequency = 940.0
-			volume = 0.13
+			second_frequency = 1380.0
+			volume = 0.065
+		"confirm":
+			duration = 0.190
+			start_frequency = 523.25
+			end_frequency = 784.0
+			second_frequency = 1046.5
+			volume = 0.115
 		"back":
-			duration = 0.12
-			start_frequency = 560.0
-			end_frequency = 290.0
-			volume = 0.12
+			duration = 0.145
+			start_frequency = 620.0
+			end_frequency = 275.0
+			second_frequency = 415.0
+			volume = 0.105
 		"click":
-			duration = 0.07
-			start_frequency = 390.0
-			end_frequency = 250.0
+			duration = 0.085
+			start_frequency = 420.0
+			end_frequency = 205.0
+			second_frequency = 315.0
 			volume = 0.12
+			noise_amount = 0.10
+		"error":
+			duration = 0.180
+			start_frequency = 270.0
+			end_frequency = 155.0
+			second_frequency = 190.0
+			volume = 0.10
+
 	var sample_count := int(float(sample_rate) * duration)
 	var audio_data := PackedByteArray()
 	audio_data.resize(sample_count * 2)
 	var phase := 0.0
+	var second_phase := 0.0
 	for i in range(sample_count):
 		var t := float(i) / float(sample_count)
 		var frequency := lerpf(start_frequency, end_frequency, t)
 		phase += TAU * frequency / float(sample_rate)
-		var envelope := pow(1.0 - t, 2.1)
-		var wave := (sin(phase) + sin(phase * 2.01) * 0.18) * envelope * volume
+		var envelope := pow(maxf(0.0, 1.0 - t), 2.15)
+		var wave := sin(phase) * 0.72
+		wave += sin(phase * 2.01) * 0.12
+		if second_frequency > 0.0:
+			var second := lerpf(second_frequency, second_frequency * 0.92, t)
+			second_phase += TAU * second / float(sample_rate)
+			wave += sin(second_phase) * (0.22 if kind == "confirm" else 0.13)
+		if noise_amount > 0.0 and i < sample_count / 5:
+			var tick := sin(float(i) * 91.73) * sin(float(i) * 17.31)
+			wave += tick * noise_amount * (1.0 - t * 5.0)
+		wave *= envelope * volume
 		audio_data.encode_s16(i * 2, int(clampf(wave, -1.0, 1.0) * 32767.0))
+
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = sample_rate
 	stream.stereo = false
 	stream.data = audio_data
+
 	var sound_player := AudioStreamPlayer.new()
 	sound_player.stream = stream
-	sound_player.volume_db = -7.0
+	sound_player.volume_db = -5.0
 	add_child(sound_player)
 	sound_player.finished.connect(sound_player.queue_free)
 	sound_player.play()
+
+
 
 func _open_menu_settings() -> void:
 	_play_ui_sound("back")
@@ -1074,16 +1256,92 @@ func _set_menu_loading(active: bool) -> void:
 			child.visible = active
 		else:
 			child.visible = not active
+	if is_instance_valid(loading_stats_panel):
+		loading_stats_panel.visible = active
 	if active:
-		loading_label.text = "Проверка обновлений…"
+		loading_label.text = "ПРОВЕРКА ОБНОВЛЕНИЙ…"
 		loading_bar.value = 0.0
+		_reset_loading_metrics()
+		if is_instance_valid(loading_details_label):
+			loading_details_label.text = "ПОДКЛЮЧЕНИЕ К СЕРВЕРУ РЕСУРСОВ"
+		if is_instance_valid(loading_speed_label):
+			loading_speed_label.text = "СКОРОСТЬ: 0,00 МБ/с"
+		if is_instance_valid(loading_eta_label):
+			loading_eta_label.text = "ОСТАЛОСЬ: —"
+
+func _reset_loading_metrics() -> void:
+	_loading_last_sample_bytes = 0
+	_loading_last_sample_time = float(Time.get_ticks_msec()) / 1000.0
+	_loading_smoothed_speed = 0.0
+
+func _format_data_size(byte_count: int) -> String:
+	var megabytes := float(maxi(byte_count, 0)) / 1048576.0
+	if megabytes >= 1.0:
+		return "%.2f МБ" % megabytes
+	var kilobytes := float(maxi(byte_count, 0)) / 1024.0
+	return "%.0f КБ" % kilobytes
+
+func _format_eta(seconds_value: float) -> String:
+	var seconds := maxi(0, int(ceil(seconds_value)))
+	var minutes := int(seconds / 60)
+	var remainder := seconds % 60
+	if minutes > 99:
+		return "> 99 мин."
+	return "%02d:%02d" % [minutes, remainder]
+
+func _update_loading_progress() -> void:
+	if not _loading_tracks_file_download or not is_instance_valid(download_request):
+		return
+	if not is_instance_valid(loading_bar):
+		return
+
+	var downloaded := maxi(download_request.get_downloaded_bytes(), 0)
+	var total := download_request.get_body_size()
+	var now := float(Time.get_ticks_msec()) / 1000.0
+	var elapsed := now - _loading_last_sample_time
+	if elapsed >= 0.25:
+		var gained_bytes := maxi(downloaded - _loading_last_sample_bytes, 0)
+		var instant_speed := float(gained_bytes) / maxf(elapsed, 0.001)
+		if _loading_smoothed_speed <= 0.0:
+			_loading_smoothed_speed = instant_speed
+		else:
+			_loading_smoothed_speed = lerpf(_loading_smoothed_speed, instant_speed, 0.34)
+		_loading_last_sample_bytes = downloaded
+		_loading_last_sample_time = now
+
+	var speed_megabytes := _loading_smoothed_speed / 1048576.0
+	if total > 0:
+		var percent := clampf(float(downloaded) / float(total) * 100.0, 0.0, 99.5)
+		loading_bar.value = percent
+		var remaining_bytes := maxi(total - downloaded, 0)
+		loading_details_label.text = "ЗАГРУЖЕНО  %s / %s   ·   ОСТАЛОСЬ %s" % [
+			_format_data_size(downloaded),
+			_format_data_size(total),
+			_format_data_size(remaining_bytes)
+		]
+		if _loading_smoothed_speed > 1024.0:
+			loading_eta_label.text = "ПРИМЕРНО ДО ГОТОВНОСТИ: %s" % _format_eta(float(remaining_bytes) / _loading_smoothed_speed)
+		else:
+			loading_eta_label.text = "ПРИМЕРНО ДО ГОТОВНОСТИ: рассчитываем…"
+	else:
+		loading_bar.value = 0.0
+		loading_details_label.text = "ПОЛУЧЕНО  %s   ·   ОБЩИЙ ОБЪЁМ ПОКА НЕИЗВЕСТЕН" % _format_data_size(downloaded)
+		loading_eta_label.text = "ОСТАЛОСЬ: появится после ответа сервера"
+
+	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: %.2f МБ/с" % speed_megabytes
+
+
 
 func _begin_resource_download() -> void:
 	if loading_active:
 		return
 	loading_active = true
+	_loading_tracks_file_download = false
 	_set_menu_loading(true)
-	loading_label.text = "Проверка обновлений…"
+	loading_label.text = "ПРОВЕРКА ОБНОВЛЕНИЙ…"
+	loading_details_label.text = "ПОДКЛЮЧЕНИЕ К СЕРВЕРУ РЕСУРСОВ"
+	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
+	loading_eta_label.text = "ОСТАЛОСЬ: —"
 	loading_bar.value = 0.0
 	var folder := ProjectSettings.globalize_path("user://downloads")
 	var make_dir_error := DirAccess.make_dir_recursive_absolute(folder)
@@ -1125,7 +1383,10 @@ func _on_manifest_downloaded(result: int, response_code: int, _headers: PackedSt
 	if saved_version == remote_version and FileAccess.file_exists(CONTENT_PATH):
 		if ProjectSettings.load_resource_pack(CONTENT_PATH, true):
 			loading_bar.value = 100.0
-			loading_label.text = "Ресурсы уже обновлены"
+			loading_label.text = "РЕСУРСЫ УЖЕ ОБНОВЛЕНЫ"
+			loading_details_label.text = "АКТУАЛЬНЫЙ ПАКЕТ УЖЕ СОХРАНЁН НА УСТРОЙСТВЕ"
+			loading_speed_label.text = "СКОРОСТЬ: —"
+			loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 			_start_world()
 			return
 		push_warning("Cached resource pack is invalid; downloading a clean copy.")
@@ -1142,7 +1403,12 @@ func _start_content_download() -> void:
 	download_request.download_file = temp_absolute
 	add_child(download_request)
 	download_request.request_completed.connect(_on_content_downloaded)
-	loading_label.text = "Загрузка ресурсов и обновлений…"
+	_loading_tracks_file_download = true
+	_reset_loading_metrics()
+	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ И ОБНОВЛЕНИЙ…"
+	loading_details_label.text = "ОЖИДАНИЕ ДАННЫХ О РАЗМЕРЕ ПАКЕТА"
+	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
+	loading_eta_label.text = "ОСТАЛОСЬ: рассчитываем…"
 	loading_bar.value = 0.0
 	var err := download_request.request(_pending_content_url)
 	if err != OK:
@@ -1153,7 +1419,10 @@ func _on_content_downloaded(result: int, response_code: int, _headers: PackedStr
 		_try_cached_content_or_fail("Загрузка обновления не удалась (HTTP %d)." % response_code)
 		return
 	loading_bar.value = 100.0
-	loading_label.text = "Проверка игровых ресурсов…"
+	loading_label.text = "ПРОВЕРКА ИГРОВЫХ РЕСУРСОВ…"
+	loading_details_label.text = "ЗАГРУЗКА ЗАВЕРШЕНА: %s" % _format_data_size(download_request.get_downloaded_bytes())
+	loading_speed_label.text = "СКОРОСТЬ: 100%"
+	loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 	if not ProjectSettings.load_resource_pack(CONTENT_TEMP_PATH, true):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
 		_try_cached_content_or_fail("Пакет обновления повреждён. Старая версия сохранена.")
@@ -1178,7 +1447,10 @@ func _try_cached_content_or_fail(message: String) -> void:
 	if is_instance_valid(download_request):
 		download_request.queue_free()
 	if FileAccess.file_exists(CONTENT_PATH) and ProjectSettings.load_resource_pack(CONTENT_PATH, true):
-		loading_label.text = "Нет соединения — запускается сохранённая версия"
+		loading_label.text = "НЕТ СОЕДИНЕНИЯ — ЗАПУСКАЕТСЯ СОХРАНЁННАЯ ВЕРСИЯ"
+		loading_details_label.text = "ИСПОЛЬЗУЕМ РАНЕЕ ЗАГРУЖЕННЫЕ РЕСУРСЫ"
+		loading_speed_label.text = "СКОРОСТЬ: —"
+		loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 		_start_world()
 		return
 	_download_failed(message)
@@ -1191,14 +1463,19 @@ func _download_failed(message: String) -> void:
 		download_request.queue_free()
 	download_request = null
 	push_warning("%s Запускается встроенная версия мира." % message)
-	loading_label.text = "Запуск встроенного мира…"
+	loading_label.text = "ЗАПУСК ВСТРОЕННОГО МИРА…"
 	loading_bar.value = 100.0
+	_loading_tracks_file_download = false
+	loading_details_label.text = "СЕТЕВОЙ ПАКЕТ НЕ НУЖЕН — ИСПОЛЬЗУЕМ ВСТРОЕННУЮ ВЕРСИЮ"
+	loading_speed_label.text = "СКОРОСТЬ: —"
+	loading_eta_label.text = "ОСТАЛОСЬ: 00:00"
 	await get_tree().process_frame
 	if not started:
 		await _start_world()
 
 func _start_world() -> void:
 	loading_active = false
+	_loading_tracks_file_download = false
 	if is_instance_valid(menu_layer):
 		menu_layer.queue_free()
 	if is_instance_valid(menu_diorama):
