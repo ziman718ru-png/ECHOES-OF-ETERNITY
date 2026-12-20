@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fetch a verified CC0 subset of Quaternius Stylized Nature MegaKit for Android."""
+"""Fetch a verified CC0 subset of Quaternius Stylized Nature MegaKit for Android.
+
+Pine_3 is intentionally excluded because its canopy is sparse and reads as
+a dead/bare tree in the game's camera view.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -72,7 +76,7 @@ def choose_models(names: list[str]) -> tuple[list[str], list[str]]:
     preferred_trees = [
         "CommonTree_1.gltf", "CommonTree_2.gltf",
         "Pine_1.gltf", "Pine_2.gltf",
-        "CommonTree_3.gltf", "Pine_3.gltf",
+        "CommonTree_3.gltf",
         "CommonTree_4.gltf", "Pine_4.gltf",
         "CommonTree_5.gltf", "Pine_5.gltf",
     ]
