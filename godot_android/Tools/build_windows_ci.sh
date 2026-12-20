@@ -74,9 +74,11 @@ docker run --rm \
     sha256sum "build/windows/ECHOES OF ETERNITY.exe" build/windows/ECHOES_CONTENT.pck
   '
 
+printf 'Source commit: %s\\nPlatform: Windows Desktop\\nShared project: godot_android\\n' "${GITHUB_SHA:-unknown}" > "$GITHUB_WORKSPACE/godot_android/build/windows/BUILD_INFO.txt"
+
 cd "$GITHUB_WORKSPACE/godot_android/build/windows"
 zip -9 "$OUT/ECHOES-OF-ETERNITY-Windows.zip" \
-  "ECHOES OF ETERNITY.exe" "ECHOES_CONTENT.pck" README.txt ASSET_CREDITS.txt
+  "ECHOES OF ETERNITY.exe" "ECHOES_CONTENT.pck" README.txt ASSET_CREDITS.txt BUILD_INFO.txt
 test -s "$OUT/ECHOES-OF-ETERNITY-Windows.zip"
 ls -lh "$OUT/ECHOES-OF-ETERNITY-Windows.zip"
 sha256sum "$OUT/ECHOES-OF-ETERNITY-Windows.zip"
