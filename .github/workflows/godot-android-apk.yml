@@ -233,7 +233,7 @@ jobs:
               "project": "godot_android",
               "built_platforms": ["android", "windows"]
           }
-          Path("godot_android/build/content_manifest.json").write_text(
+          Path("build-output/content_manifest.json").write_text(
               json.dumps(manifest, ensure_ascii=False, indent=2) + chr(10),
               encoding="utf-8"
           )
@@ -241,14 +241,18 @@ jobs:
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          manifest = json.loads(Path("godot_android/build/content_manifest.json").read_text(encoding="utf-8"))
+          manifest = json.loads(Path("build-output/content_manifest.json").read_text(encoding="utf-8"))
           assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
           assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
           assert Path("godot_android/build/ECHOES_CONTENT.pck").is_file(), "Shared content pack is missing"
           assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
           print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"])
           PY
-          printf '%s\\n' "Source commit: $GITHUB_SHA" "Platform: Android" "Shared project: godot_android" > build-output/BUILD_INFO.txt
+          cat > build-output/BUILD_INFO.txt <<EOF
+          Source commit: $GITHUB_SHA
+          Platform: Android
+          Shared project: godot_android
+          EOF
 
       - name: Publish downloadable game resources
         env:
@@ -257,7 +261,7 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view android-content >/dev/null 2>&1; then
-            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck godot_android/build/content_manifest.json --clobber
+            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck build-output/content_manifest.json --clobber
           else
             gh release create android-content godot_android/build/ECHOES_CONTENT.pck godot_android/build/content_manifest.json \
               --target "$GITHUB_SHA" \
