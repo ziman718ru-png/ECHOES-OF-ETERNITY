@@ -153,6 +153,16 @@ const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
 
+func _safe_node3d(value: Variant) -> Node3D:
+	if not is_instance_valid(value):
+		return null
+	return value as Node3D
+
+func _safe_http_request(value: Variant) -> HTTPRequest:
+	if not is_instance_valid(value):
+		return null
+	return value as HTTPRequest
+
 func _is_pc_build() -> bool:
 	return OS.has_feature("pc") or "--force-pc" in OS.get_cmdline_user_args()
 
@@ -399,7 +409,7 @@ func _update_world_sway(delta: float) -> void:
 	if is_instance_valid(_grass_sway_material):
 		_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	for entry in _sway_nodes:
-		var node := entry.get("node") as Node3D
+		var node := _safe_node3d(entry.get("node"))
 		if not is_instance_valid(node):
 			continue
 		var kind := str(entry.get("kind", "foliage"))
@@ -1332,7 +1342,7 @@ func _get_downloaded_content_bytes() -> int:
 			if bool(chunk.get("completed", false)):
 				bytes_total += int(chunk.get("expected_bytes", 0))
 			else:
-				var request := chunk.get("request") as HTTPRequest
+				var request := _safe_http_request(chunk.get("request"))
 				if is_instance_valid(request):
 					bytes_total += maxi(request.get_downloaded_bytes(), 0)
 		return mini(bytes_total, _parallel_download_total_bytes)
@@ -1671,7 +1681,7 @@ func _on_parallel_chunk_completed(
 		_retry_parallel_download_chunk(index, attempt, "ошибка сети или ответа сервера")
 		return
 
-	var request := chunk.get("request") as HTTPRequest
+	var request := _safe_http_request(chunk.get("request"))
 	if is_instance_valid(request):
 		request.queue_free()
 	chunk["request"] = null
@@ -1685,7 +1695,7 @@ func _retry_parallel_download_chunk(index: int, attempt: int, reason: String) ->
 	if not _parallel_download_active or index < 0 or index >= _parallel_download_chunks.size():
 		return
 	var chunk: Dictionary = _parallel_download_chunks[index]
-	var request := chunk.get("request") as HTTPRequest
+	var request := _safe_http_request(chunk.get("request"))
 	if is_instance_valid(request):
 		request.cancel_request()
 		request.queue_free()
@@ -1717,7 +1727,7 @@ func _fallback_to_single_download(reason: String) -> void:
 
 func _clear_parallel_downloads(remove_files: bool) -> void:
 	for chunk in _parallel_download_chunks:
-		var request := chunk.get("request") as HTTPRequest
+		var request := _safe_http_request(chunk.get("request"))
 		if is_instance_valid(request):
 			request.cancel_request()
 			request.queue_free()
@@ -2266,7 +2276,7 @@ func _spawn_arcane_cast(stage: int, target_index: int) -> void:
 	var origin := camera.global_position + forward * 0.58 + right * 0.24 + Vector3(0.0, -0.14, 0.0)
 	var destination := origin + forward * 5.5
 	if target_index >= 0 and target_index < enemies.size():
-		var target_node := enemies[target_index].get("node") as Node3D
+		var target_node := _safe_node3d(enemies[target_index].get("node"))
 		if is_instance_valid(target_node):
 			destination = target_node.global_position + Vector3(0.0, 0.82, 0.0)
 
@@ -2479,7 +2489,7 @@ func _update_quest_simulation(delta: float) -> void:
 	if quest_started and not quest_completed:
 		for i in range(enemies.size()):
 			var data: Dictionary = enemies[i]
-			var enemy := data.get("node") as Node3D
+			var enemy := _safe_node3d(data.get("node"))
 			if not is_instance_valid(enemy) or int(data.get("hp", 0)) <= 0:
 				continue
 			var phase := float(data.get("phase", 0.0)) + delta
@@ -2739,7 +2749,7 @@ func _find_combo_target() -> int:
 	var best_distance := 4.75
 	for i in range(enemies.size()):
 		var data: Dictionary = enemies[i]
-		var enemy := data.get("node") as Node3D
+		var enemy := _safe_node3d(data.get("node"))
 		if int(data.get("hp", 0)) <= 0 or not is_instance_valid(enemy):
 			continue
 		var offset := enemy.global_position - player.global_position
@@ -2888,7 +2898,7 @@ func _apply_enemy_damage(index: int, damage: int) -> void:
 	if index < 0 or index >= enemies.size():
 		return
 	var data: Dictionary = enemies[index]
-	var enemy := data.get("node") as Node3D
+	var enemy := _safe_node3d(data.get("node"))
 	if not is_instance_valid(enemy) or bool(data.get("dying", false)) or int(data.get("hp", 0)) <= 0:
 		return
 	var remaining_hp := maxi(0, int(data.get("hp", ENEMY_MAX_HP)) - damage)
@@ -2997,7 +3007,7 @@ func _refresh_combat_ui() -> void:
 		var nearest_hp := -1
 		var nearest_distance := INF
 		for data in enemies:
-			var enemy := data.get("node") as Node3D
+			var enemy := _safe_node3d(data.get("node"))
 			var hp := int(data.get("hp", 0))
 			if hp > 0:
 				remaining += 1
