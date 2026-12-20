@@ -184,9 +184,80 @@ func _torus(node_name: String, pos: Vector3, outer: float, inner: float, materia
     mesh.ring_segments = 12
     _mesh_node(node_name, mesh, pos, Vector3.ONE, material, Vector3(90.0, 0.0, 0.0))
 
+func _add_glove_base_sphere(combiner: CSGCombiner3D, node_name: String, pos: Vector3, dimensions: Vector3) -> void:
+    var shape := CSGSphere3D.new()
+    shape.name = node_name
+    shape.radius = 0.5
+    shape.radial_segments = 18
+    shape.rings = 12
+    shape.smooth_faces = true
+    shape.scale = dimensions
+    shape.position = pos
+    shape.material = leather
+    shape.operation = CSGShape3D.OPERATION_UNION
+    combiner.add_child(shape)
+
+func _add_glove_base_cylinder(combiner: CSGCombiner3D, node_name: String, pos: Vector3, radius: float, height: float, rot_deg: Vector3) -> void:
+    var shape := CSGCylinder3D.new()
+    shape.name = node_name
+    shape.radius = radius
+    shape.height = height
+    shape.sides = 18
+    shape.smooth_faces = true
+    shape.position = pos
+    shape.rotation_degrees = rot_deg
+    shape.material = leather
+    shape.operation = CSGShape3D.OPERATION_UNION
+    combiner.add_child(shape)
+
+func _build_continuous_glove_base() -> void:
+    # CSG union makes the leather forearm, palm, four fingers and thumb a
+    # single continuous surface instead of overlapping independent capsules.
+    var combiner := CSGCombiner3D.new()
+    combiner.name = "ContinuousLeatherHand"
+    combiner.operation = CSGShape3D.OPERATION_UNION
+    combiner.material_override = leather
+    combiner.use_collision = false
+    combiner.calculate_tangents = true
+    combiner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(combiner)
+
+    # Forearm and wrist are one rounded base that flows directly into the palm.
+    _add_glove_base_cylinder(combiner, "ForearmCore", Vector3(0.0, 0.0, 0.15), 0.165, 0.88, Vector3(90.0, 0.0, 0.0))
+    _add_glove_base_sphere(combiner, "ForearmWristEnd", Vector3(0.0, 0.0, -0.29), Vector3(0.33, 0.33, 0.33))
+    _add_glove_base_sphere(combiner, "ForearmRearEnd", Vector3(0.0, 0.0, 0.59), Vector3(0.33, 0.33, 0.33))
+    _add_glove_base_sphere(combiner, "PalmUnion", Vector3(0.0, 0.0, -0.615), Vector3(0.68, 0.28, 0.70))
+
+    # Finger roots overlap the palm. Their shafts and end caps are unioned,
+    # and the web spaces are bridged with the same leather surface.
+    var finger_x: Array[float] = [-0.160, -0.054, 0.054, 0.160]
+    var finger_lengths: Array[float] = [0.315, 0.405, 0.375, 0.315]
+    for i in range(4):
+        var x: float = finger_x[i]
+        var finger_length: float = finger_lengths[i]
+        var root_z := -0.805 - (0.018 if i == 1 or i == 2 else 0.0)
+        _add_glove_base_cylinder(
+            combiner,
+            "FingerBase_%d" % i,
+            Vector3(x, -0.012, root_z - finger_length * 0.5),
+            0.056,
+            finger_length,
+            Vector3(90.0, 0.0, 0.0)
+        )
+        _add_glove_base_sphere(combiner, "FingerRoot_%d" % i, Vector3(x, -0.012, root_z), Vector3(0.116, 0.116, 0.116))
+        _add_glove_base_sphere(combiner, "FingerTip_%d" % i, Vector3(x, -0.012, root_z - finger_length), Vector3(0.094, 0.094, 0.094))
+
+    for i in range(3):
+        var web_x: float = (finger_x[i] + finger_x[i + 1]) * 0.5
+        _add_glove_base_sphere(combiner, "FingerWeb_%d" % i, Vector3(web_x, -0.015, -0.795), Vector3(0.13, 0.13, 0.19))
+
+    # The thumb grows diagonally from the palm instead of floating beside it.
+    _add_glove_base_sphere(combiner, "ThumbRoot", Vector3(0.205, -0.01, -0.565), Vector3(0.20, 0.16, 0.23))
+    _add_glove_base_cylinder(combiner, "ThumbBase", Vector3(0.265, -0.01, -0.635), 0.061, 0.27, Vector3(68.0, 0.0, -42.0))
+    _add_glove_base_sphere(combiner, "ThumbTip", Vector3(0.335, -0.015, -0.735), Vector3(0.105, 0.105, 0.105))
+
 func _build_gauntlet() -> void:
-    # Leather forearm core, oriented toward the viewer along the local -Z axis.
-    _capsule("ForearmLeatherCore", Vector3(0.0, 0.0, 0.15), 0.165, 0.88, Vector3(90.0, 0.0, 0.0), leather)
+    _build_continuous_glove_base()
     _ellipsoid("ForearmTopPadding", Vector3(0.0, 0.135, 0.10), Vector3(0.255, 0.075, 0.48), black)
 
     # Overlapping, tapered-looking armor scales across the forearm.
@@ -206,47 +277,27 @@ func _build_gauntlet() -> void:
     _ellipsoid("WristGuardSteelFace", Vector3(0.0, 0.235, -0.35), Vector3(0.205, 0.055, 0.105), steel)
     _box("WristEtchedLine", Vector3(0.0, 0.291, -0.35), Vector3(0.17, 0.006, 0.012), Vector3.ZERO, gold)
 
-    # Palm: dark leather foundation with an articulated dorsal plate.
-    # One continuous palm underlay runs into the finger roots. The enlarged
-    # leather base and webbing deliberately overlap the fingers so there are
-    # no visible gaps between separate rounded blocks.
-    _ellipsoid("PalmLeather", Vector3(0.0, 0.0, -0.615), Vector3(0.335, 0.135, 0.345), leather)
+    # Palm armour sits on the fused leather base, not on separate floating parts.
     _ellipsoid("PalmArmorBacking", Vector3(0.0, 0.105, -0.615), Vector3(0.300, 0.060, 0.275), dark_steel)
     _ellipsoid("PalmMainPlate", Vector3(0.0, 0.145, -0.615), Vector3(0.235, 0.052, 0.205), steel)
     _ellipsoid("PalmCenterInlay", Vector3(0.0, 0.190, -0.615), Vector3(0.075, 0.016, 0.115), bronze)
 
-    # Four close-set anatomical fingers. Each finger is one continuous tapered
-    # leather form; the metallic details are small knuckle caps, not stacked bars.
-    var finger_x := [-0.160, -0.054, 0.054, 0.160]
-    var finger_lengths := [0.315, 0.405, 0.375, 0.315]
+    # Metal knuckles and small dorsal inlays decorate the continuous fingers.
+    var finger_x: Array[float] = [-0.160, -0.054, 0.054, 0.160]
+    var finger_lengths: Array[float] = [0.315, 0.405, 0.375, 0.315]
     var finger_roots: Array[float] = []
     for i in range(4):
         var x: float = finger_x[i]
         var finger_length: float = finger_lengths[i]
         var root_z := -0.805 - (0.018 if i == 1 or i == 2 else 0.0)
         finger_roots.append(root_z)
-        _capsule(
-            "FingerLeather_%d" % i,
-            Vector3(x, -0.012, root_z - finger_length * 0.5 + 0.075),
-            0.058,
-            finger_length + 0.15,
-            Vector3(90.0, 0.0, 0.0),
-            leather
-        )
-        _ellipsoid("KnucklePlate_%d" % i, Vector3(x, 0.050, root_z - 0.015), Vector3(0.052, 0.024, 0.050), steel)
-        _ellipsoid("FingerArmorInset_%d" % i, Vector3(x, 0.044, root_z - finger_length * 0.43), Vector3(0.035, 0.014, 0.072), dark_steel)
-        _ellipsoid("FingerTipCap_%d" % i, Vector3(x, 0.026, root_z - finger_length + 0.025), Vector3(0.034, 0.018, 0.042), steel)
-        _ellipsoid("FingerRivet_%d" % i, Vector3(x, 0.078, root_z - 0.015), Vector3(0.010, 0.008, 0.010), gold)
+        _ellipsoid("KnucklePlate_%d" % i, Vector3(x, 0.050, root_z - 0.015), Vector3(0.046, 0.018, 0.036), steel)
+        _ellipsoid("FingerArmorInset_%d" % i, Vector3(x, 0.044, root_z - finger_length * 0.43), Vector3(0.030, 0.012, 0.060), dark_steel)
+        _ellipsoid("FingerTipCap_%d" % i, Vector3(x, 0.026, root_z - finger_length + 0.025), Vector3(0.028, 0.014, 0.035), steel)
+        _ellipsoid("FingerRivet_%d" % i, Vector3(x, 0.078, root_z - 0.015), Vector3(0.009, 0.007, 0.009), gold)
 
-    # Soft leather webbing joins the finger bases to one another and to the palm.
-    for i in range(3):
-        var web_x: float = (float(finger_x[i]) + float(finger_x[i + 1])) * 0.5
-        _ellipsoid("FingerWebbing_%d" % i, Vector3(web_x, -0.014, -0.805), Vector3(0.067, 0.073, 0.105), leather)
-    _ellipsoid("ThumbWebbing", Vector3(0.228, -0.018, -0.655), Vector3(0.118, 0.085, 0.145), leather)
-
-    # Thumb has its own articulated plate and a flexible dark joint.
-    _capsule("ThumbLeather", Vector3(0.260, -0.015, -0.595), 0.064, 0.285, Vector3(68.0, 0.0, -42.0), leather)
-    _ellipsoid("ThumbArmor", Vector3(0.295, 0.060, -0.615), Vector3(0.060, 0.028, 0.075), steel)
+    # A compact articulated thumb plate follows the fused thumb underneath.
+    _ellipsoid("ThumbArmor", Vector3(0.295, 0.060, -0.615), Vector3(0.052, 0.022, 0.062), steel)
     _ellipsoid("ThumbTipPlate", Vector3(0.325, 0.035, -0.700), Vector3(0.043, 0.022, 0.055), dark_steel)
 
     # Knuckle rail and ornate blue crest; all details are static cosmetic geometry.
