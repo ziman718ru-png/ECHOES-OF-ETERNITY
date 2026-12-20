@@ -239,6 +239,16 @@ jobs:
               encoding="utf-8"
           )
           PY
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          manifest = json.loads(Path("godot_android/build/content_manifest.json").read_text(encoding="utf-8"))
+          assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
+          assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
+          assert Path("godot_android/build/ECHOES_CONTENT.pck").is_file(), "Shared content pack is missing"
+          assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
+          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"])
+          PY
           printf '%s\\n' "Source commit: $GITHUB_SHA" "Platform: Android" "Shared project: godot_android" > build-output/BUILD_INFO.txt
 
       - name: Publish downloadable game resources
