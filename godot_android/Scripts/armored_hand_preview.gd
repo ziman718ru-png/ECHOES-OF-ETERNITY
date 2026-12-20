@@ -240,7 +240,7 @@ func _build_gauntlet() -> void:
 
     # Soft leather webbing joins the finger bases to one another and to the palm.
     for i in range(3):
-        var web_x := (finger_x[i] + finger_x[i + 1]) * 0.5
+        var web_x: float = (float(finger_x[i]) + float(finger_x[i + 1])) * 0.5
         _ellipsoid("FingerWebbing_%d" % i, Vector3(web_x, -0.014, -0.805), Vector3(0.067, 0.073, 0.105), leather)
     _ellipsoid("ThumbWebbing", Vector3(0.228, -0.018, -0.655), Vector3(0.118, 0.085, 0.145), leather)
 
