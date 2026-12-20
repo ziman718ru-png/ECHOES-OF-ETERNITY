@@ -3,9 +3,11 @@ name: Godot Android APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - "godot_android/**"
-      - ".github/workflows/godot-android-apk.yml"
+      - ".github/workflows/**"
 
 permissions:
   contents: write
@@ -27,16 +29,18 @@ jobs:
           git config --global init.defaultObjectFormat sha256
           test "$(git config --global --get init.defaultObjectFormat)" = "sha256"
 
-      - name: Checkout
+      - name: Checkout the exact source commit shared with Windows
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 1
 
       - name: Verify repository and project inputs
         shell: bash
         run: |
           set -euo pipefail
+          echo "BUILD_SOURCE_SHA=$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --show-object-format)" = "sha256"
           required_files=(
             "godot_android/project.godot"
@@ -215,6 +219,38 @@ jobs:
               ls -lh /workspace/build-output/ECHOES_OF_ETERNITY.apk
             '
 
+      - name: Generate content manifest for the exact shared source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          source_commit = os.environ["GITHUB_SHA"]
+          manifest = {
+              "version": source_commit,
+              "commit": source_commit,
+              "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck",
+              "project": "godot_android",
+              "built_platforms": ["android", "windows"]
+          }
+          Path("godot_android/build/content_manifest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + chr(10),
+              encoding="utf-8"
+          )
+          PY
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          manifest = json.loads(Path("godot_android/build/content_manifest.json").read_text(encoding="utf-8"))
+          assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
+          assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
+          assert Path("godot_android/build/ECHOES_CONTENT.pck").is_file(), "Shared content pack is missing"
+          assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
+          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"])
+          PY
+          printf '%s\\n' "Source commit: $GITHUB_SHA" "Platform: Android" "Shared project: godot_android" > build-output/BUILD_INFO.txt
+
       - name: Publish downloadable game resources
         env:
           GH_TOKEN: ${{ github.token }}
@@ -222,18 +258,20 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view android-content >/dev/null 2>&1; then
-            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck --clobber
+            gh release upload android-content godot_android/build/ECHOES_CONTENT.pck godot_android/build/content_manifest.json --clobber
           else
-            gh release create android-content godot_android/build/ECHOES_CONTENT.pck \
+            gh release create android-content godot_android/build/ECHOES_CONTENT.pck godot_android/build/content_manifest.json \
               --target "$GITHUB_SHA" \
-              --title "ECHOES OF ETERNITY - Android content" \
-              --notes "Downloadable game resources for the Android prototype. The APK downloads this pack after the player taps Play."
+              --title "ECHOES OF ETERNITY - Shared game content" \
+              --notes "Shared game resources built from the same commit as the Android APK and Windows PC build."
           fi
 
       - name: Upload verified installable APK
         uses: actions/upload-artifact@v4
         with:
           name: ECHOES-OF-ETERNITY-Android-APK
-          path: build-output/ECHOES_OF_ETERNITY.apk
+          path: |
+            build-output/ECHOES_OF_ETERNITY.apk
+            build-output/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 30

@@ -85,14 +85,98 @@ var _sun_light: DirectionalLight3D
 var _world_ready := false
 var _motion_smoothing_enabled := false
 var _motion_smoothing_toggle: CheckButton
+var _sway_trees_enabled := true
+var _sway_foliage_enabled := true
+var _sway_grass_enabled := true
+var _sway_nodes: Array[Dictionary] = []
+var _sway_clock := 0.0
+var _task_tutorial_tween: Tween
+var _task_dialog_open := false
+var _task_tutorial_overlay: ColorRect
+var _quest_overlay: ColorRect
+var _task_tutorial_button: Button
+var _quest_close_button: Button
+var _combat_ui_refresh_timer := 0.0
+var _grass_sway_material: ShaderMaterial
+var quest_journal_button: Button
+var quest_journal_panel: PanelContainer
+var quest_journal_open := false
+var _cursor_was_captured_before_journal := false
+var quest_title_label: Label
+var quest_description_label: Label
+var quest_detail_status: Label
+var quest_objective_label: Label
+var quest_progress_bar: ProgressBar
+var quest_reward_label: Label
+var quest_inventory_label: Label
+var quest_account_label: Label
+var quest_accept_button: Button
+var player_gold := 0
+var player_adventure_xp := 0
+var quest_kills := 0
+var quest_reward_given := false
+var player_inventory: Dictionary = {}
+const SAVE_PROGRESS_PATH := "user://progress.cfg"
 const USER_SETTINGS_PATH := "user://settings.cfg"
 const LOD_NEAR_DISTANCE := 20.0
 const LOD_FAR_DISTANCE := 42.0
 
+func _is_pc_build() -> bool:
+	return OS.has_feature("pc") or "--force-pc" in OS.get_cmdline_user_args()
+
 func _ready() -> void:
 	_load_user_settings()
+	_load_game_progress()
 	_apply_mobile_optimizations()
 	get_tree().physics_interpolation = _motion_smoothing_enabled
+	# PC smoke test checks imported environment assets, touch UI removal, Ctrl mouse capture and task overlay lifecycle.
+	if "--smoke-pc" in OS.get_cmdline_user_args():
+		if not _is_pc_build():
+			push_error("PC_FEATURE_NOT_ENABLED")
+			get_tree().quit(1)
+			return
+		quest_completed = false
+		quest_started = false
+		quest_reward_given = false
+		quest_kills = 0
+		player_gold = 0
+		player_adventure_xp = 0
+		player_inventory.clear()
+		await _build_world()
+		_build_hud()
+		started = true
+		var assets_ok := _sway_nodes.size() >= 100 and is_instance_valid(_grass_sway_material)
+		var touch_ui_hidden := not joystick.visible and not attack_button.visible and not dodge_button.visible
+		var notebook_visible := is_instance_valid(quest_journal_button) and quest_journal_button.visible
+		var ctrl_event := InputEventKey.new()
+		ctrl_event.keycode = KEY_CTRL
+		ctrl_event.pressed = true
+		_unhandled_input(ctrl_event)
+		var ctrl_releases := Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+		ctrl_event.pressed = false
+		_unhandled_input(ctrl_event)
+		var ctrl_recaptures := DisplayServer.get_name() == "headless" or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		_open_quest_journal()
+		var journal_opens := is_instance_valid(quest_journal_panel) and quest_journal_panel.visible
+		_accept_first_quest()
+		var quest_accepted := quest_started and not quest_journal_panel.visible
+		for enemy_index in range(3):
+			_apply_enemy_damage(enemy_index, ENEMY_MAX_HP)
+		var rewards_auto_granted := quest_completed and quest_reward_given and player_gold == 100 and player_adventure_xp == 150 and int(player_inventory.get("wanderer_seal", 0)) == 1
+		var gold_before_duplicate := player_gold
+		_grant_quest_rewards()
+		var rewards_only_once := player_gold == gold_before_duplicate
+		_open_quest_journal()
+		var completed_state_visible := quest_journal_panel.visible and quest_detail_status.text.contains("ЗАВЕРШЕНО")
+		_close_quest_journal()
+		if assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible:
+			print("QUEST_REWARD_AUTO_GRANT_OK gold=", player_gold, " xp=", player_adventure_xp, " seal=", player_inventory.get("wanderer_seal", 0))
+			print("WINDOWS_PC_FEATURES_SMOKE_TEST_OK sway_nodes=", _sway_nodes.size())
+		else:
+			push_error("WINDOWS_PC_FEATURES_SMOKE_TEST_FAILED assets=%s touch=%s notebook=%s ctrl=%s/%s journal=%s accepted=%s rewards=%s once=%s completed_ui=%s" % [assets_ok, touch_ui_hidden, notebook_visible, ctrl_releases, ctrl_recaptures, journal_opens, quest_accepted, rewards_auto_granted, rewards_only_once, completed_state_visible])
+		var all_ok := assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible
+		get_tree().quit(0 if all_ok else 1)
+		return
 	# CI smoke tests exercise both the imported 3D world and the interactive menu.
 	if "--smoke-world" in OS.get_cmdline_user_args():
 		await _build_world()
@@ -168,8 +252,9 @@ func _ready() -> void:
 	if "--smoke-menu" in OS.get_cmdline_user_args():
 		_build_menu()
 		await get_tree().process_frame
-		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8:
-			print("MENU_SMOKE_TEST_OK")
+		var version_footer := menu_column.get_child(menu_column.get_child_count() - 3) as Label if is_instance_valid(menu_column) and menu_column.get_child_count() >= 3 else null
+		if is_instance_valid(menu_diorama) and is_instance_valid(menu_column) and menu_column.get_child_count() >= 8 and version_footer != null and version_footer.text.contains("BUILD 0.3.0"):
+			print("MENU_SMOKE_TEST_OK version=0.3.0")
 		else:
 			push_error("MENU_SMOKE_TEST_FAILED")
 		get_tree().quit()
@@ -180,6 +265,9 @@ func _load_user_settings() -> void:
 	var config := ConfigFile.new()
 	if config.load(USER_SETTINGS_PATH) == OK:
 		_motion_smoothing_enabled = bool(config.get_value("graphics", "motion_smoothing", false))
+		_sway_trees_enabled = bool(config.get_value("graphics", "sway_trees", true))
+		_sway_foliage_enabled = bool(config.get_value("graphics", "sway_foliage", true))
+		_sway_grass_enabled = bool(config.get_value("graphics", "sway_grass", true))
 		_camera_sensitivity = float(config.get_value("controls", "camera_sensitivity", 0.0045))
 		_master_volume = float(config.get_value("audio", "master_volume", 0.85))
 		AudioServer.set_bus_volume_db(0, linear_to_db(clampf(_master_volume, 0.0, 1.0)))
@@ -187,6 +275,9 @@ func _load_user_settings() -> void:
 func _save_user_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("graphics", "motion_smoothing", _motion_smoothing_enabled)
+	config.set_value("graphics", "sway_trees", _sway_trees_enabled)
+	config.set_value("graphics", "sway_foliage", _sway_foliage_enabled)
+	config.set_value("graphics", "sway_grass", _sway_grass_enabled)
 	config.set_value("controls", "camera_sensitivity", _camera_sensitivity)
 	config.set_value("audio", "master_volume", _master_volume)
 	var err := config.save(USER_SETTINGS_PATH)
@@ -202,6 +293,21 @@ func _on_motion_smoothing_toggled(enabled: bool) -> void:
 
 func _apply_mobile_optimizations() -> void:
 	var viewport := get_viewport()
+	if _is_pc_build():
+		_quality_profile_name = "desktop"
+		_render_scale = 1.0
+		_min_render_scale = 1.0
+		_max_render_scale = 1.0
+		_target_low_fps = 55.0
+		_target_high_fps = 60.0
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		viewport.scaling_3d_scale = 1.0
+		viewport.mesh_lod_threshold = 1.0
+		Engine.max_fps = 60
+		Engine.physics_ticks_per_second = 60
+		RenderingServer.set_default_clear_color(Color(0.025, 0.035, 0.07, 1.0))
+		print("Windows PC graphics profile: desktop / full render scale / 60 FPS")
+		return
 	var screen_size := DisplayServer.screen_get_size()
 	var pixel_count := int(screen_size.x) * int(screen_size.y)
 	var cpu_cores := OS.get_processor_count()
@@ -240,6 +346,23 @@ func _apply_mobile_optimizations() -> void:
 	Engine.physics_ticks_per_second = 30
 	# Compatibility renderer provides frustum culling; explicit distance LOD is used as fallback.
 	print("Mobile graphics profile: %s (%d CPU cores, %d pixels, model: %s, GPU: %s)" % [_quality_profile_name, cpu_cores, pixel_count, model, adapter])
+func _update_world_sway(delta: float) -> void:
+	_sway_clock += delta
+	if is_instance_valid(_grass_sway_material):
+		_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
+	for entry in _sway_nodes:
+		var node := entry.get("node") as Node3D
+		if not is_instance_valid(node):
+			continue
+		var kind := str(entry.get("kind", "foliage"))
+		var enabled := _sway_trees_enabled if kind == "tree" else _sway_foliage_enabled
+		if not enabled:
+			continue
+		var origin: Vector3 = entry.get("origin", Vector3.ZERO)
+		var phase := float(entry.get("phase", 0.0))
+		var strength := 0.018 if kind == "tree" else 0.055
+		node.rotation = origin + Vector3(sin(_sway_clock * 1.15 + phase) * strength, 0.0, cos(_sway_clock * 0.83 + phase) * strength * 0.65)
+
 func _process(delta: float) -> void:
 	if not started and not _menu_float_nodes.is_empty():
 		_menu_time += delta
@@ -271,6 +394,7 @@ func _process(delta: float) -> void:
 		else:
 			loading_label.text = "Подключение к серверу ресурсов…"
 	if started:
+		_update_world_sway(delta)
 		_update_dynamic_quality(delta)
 		_update_quest_simulation(delta)
 		_update_combat_timers(delta)
@@ -282,7 +406,12 @@ func _physics_process(delta: float) -> void:
 	player.rotation.y = yaw
 	camera.rotation.x = camera_pitch
 	var stick := Vector2.ZERO
-	if is_instance_valid(joystick):
+	if _is_pc_build():
+		stick.y = float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))
+		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
+		if stick.length() > 1.0:
+			stick = stick.normalized()
+	elif is_instance_valid(joystick):
 		stick = joystick.get("output")
 	var right := player.global_transform.basis.x
 	var forward := -player.global_transform.basis.z
@@ -296,8 +425,8 @@ func _physics_process(delta: float) -> void:
 		body.velocity.z = dodge_direction.z * 10.5
 		dodge_time = maxf(0.0, dodge_time - delta)
 	else:
-		body.velocity.x = direction.x * 4.5 * minf(stick.length(), 1.0)
-		body.velocity.z = direction.z * 4.5 * minf(stick.length(), 1.0)
+		body.velocity.x = direction.x * (5.0 if _is_pc_build() else 4.5) * minf(stick.length(), 1.0)
+		body.velocity.z = direction.z * (5.0 if _is_pc_build() else 4.5) * minf(stick.length(), 1.0)
 	if not body.is_on_floor():
 		body.velocity.y -= 18.0 * delta
 	else:
@@ -338,19 +467,52 @@ func _update_dynamic_quality(delta: float) -> void:
 		_slow_samples = 0
 		_good_samples = 0
 func _unhandled_input(event: InputEvent) -> void:
+	if not _is_pc_build():
+		if not started:
+			return
+		var screen_width := get_viewport().get_visible_rect().size.x
+		var camera_zone_left := screen_width * 0.5
+		if event is InputEventScreenTouch:
+			if event.pressed and event.position.x >= camera_zone_left and _camera_touch_index == -1:
+				_camera_touch_index = event.index
+			elif not event.pressed and event.index == _camera_touch_index:
+				_camera_touch_index = -1
+		elif event is InputEventScreenDrag and event.index == _camera_touch_index:
+			yaw -= event.relative.x * _camera_sensitivity
+			camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
+		elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.x >= camera_zone_left:
+			yaw -= event.relative.x * _camera_sensitivity
+			camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
+		return
 	if not started:
 		return
-	var screen_width := get_viewport().get_visible_rect().size.x
-	var camera_zone_left := screen_width * 0.5
-	if event is InputEventScreenTouch:
-		if event.pressed and event.position.x >= camera_zone_left and _camera_touch_index == -1:
-			_camera_touch_index = event.index
-		elif not event.pressed and event.index == _camera_touch_index:
-			_camera_touch_index = -1
-	elif event is InputEventScreenDrag and event.index == _camera_touch_index:
-		yaw -= event.relative.x * _camera_sensitivity
-		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and event.position.x >= camera_zone_left:
+	if event is InputEventKey and event.keycode == KEY_CTRL:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if event.pressed else Input.MOUSE_MODE_CAPTURED
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
+		if quest_journal_open:
+			_close_quest_journal()
+		else:
+			_open_quest_journal()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and quest_journal_open:
+		_close_quest_journal()
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_F:
+				_player_attack()
+			KEY_SPACE:
+				_begin_dodge()
+			KEY_P:
+				_open_pause_menu()
+			KEY_F1:
+				_open_menu_settings()
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_player_attack()
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw -= event.relative.x * _camera_sensitivity
 		camera_pitch = clampf(camera_pitch - event.relative.y * _camera_sensitivity, deg_to_rad(-68.0), deg_to_rad(68.0))
 
@@ -473,7 +635,7 @@ void fragment() {
 	column.add_child(quit_button)
 
 	var footer := Label.new()
-	footer.text = "ANDROID  •  EARLY ACCESS  •  v0.2"
+	footer.text = "EARLY ACCESS  •  BUILD 0.3.0  •  DEC 2026"
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	footer.add_theme_font_size_override("font_size", 10)
 	footer.add_theme_color_override("font_color", Color(1.0, 0.83, 0.76, 0.75))
@@ -822,6 +984,21 @@ func _open_menu_settings() -> void:
 	var graphics := Label.new()
 	graphics.text = "ГРАФИКА · %s · динамическое разрешение" % _quality_profile_name.to_upper()
 	content.add_child(graphics)
+	var trees := CheckButton.new()
+	trees.text = "Покачивание деревьев"
+	trees.button_pressed = _sway_trees_enabled
+	trees.toggled.connect(func(value: bool): _sway_trees_enabled = value; _save_user_settings())
+	content.add_child(trees)
+	var foliage := CheckButton.new()
+	foliage.text = "Покачивание листьев и кустов"
+	foliage.button_pressed = _sway_foliage_enabled
+	foliage.toggled.connect(func(value: bool): _sway_foliage_enabled = value; _save_user_settings())
+	content.add_child(foliage)
+	var grass := CheckButton.new()
+	grass.text = "Покачивание травы"
+	grass.button_pressed = _sway_grass_enabled
+	grass.toggled.connect(func(value: bool): _sway_grass_enabled = value; _save_user_settings())
+	content.add_child(grass)
 	var smooth := CheckButton.new()
 	smooth.text = "Плавная интерполяция движения"
 	smooth.button_pressed = _motion_smoothing_enabled
@@ -851,7 +1028,7 @@ func _open_menu_settings() -> void:
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered(Vector2i(500, 380))
+	dialog.popup_centered(Vector2i(500, 520))
 
 func _open_credits() -> void:
 	_play_ui_sound("back")
@@ -897,7 +1074,8 @@ func _begin_resource_download() -> void:
 	download_request.timeout = 45.0
 	add_child(download_request)
 	download_request.request_completed.connect(_on_manifest_downloaded)
-	var err := download_request.request(CONTENT_MANIFEST_URL)
+	var manifest_url := CONTENT_MANIFEST_URL + "?v=" + str(Time.get_unix_time_from_system())
+	var err := download_request.request(manifest_url)
 	if err != OK:
 		_download_failed("Не удалось проверить обновления. Проверь интернет.")
 
@@ -1012,8 +1190,11 @@ func _start_world() -> void:
 	_build_hud()
 	started = true
 	_world_ready = true
+	if _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _build_world() -> void:
+	_sway_nodes.clear()
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -1033,7 +1214,7 @@ func _build_world() -> void:
 	env.ssil_enabled = false
 	env.glow_enabled = false
 	env.volumetric_fog_enabled = false
-	env.fog_enabled = true
+	env.fog_enabled = not _is_pc_build()
 	env.fog_light_color = Color(0.48, 0.57, 0.66)
 	env.fog_density = 0.006
 	environment.environment = env
@@ -1042,14 +1223,17 @@ func _build_world() -> void:
 	_sun_light = DirectionalLight3D.new()
 	_sun_light.rotation_degrees = Vector3(-48, -28, 0)
 	_sun_light.light_energy = 1.15
-	_sun_light.shadow_enabled = _quality_profile_name != "performance"
-	_sun_light.directional_shadow_max_distance = 18.0 if _quality_profile_name == "balanced" else 24.0
+	_sun_light.shadow_enabled = true if _is_pc_build() else _quality_profile_name != "performance"
+	_sun_light.directional_shadow_max_distance = 32.0 if _is_pc_build() else (18.0 if _quality_profile_name == "balanced" else 24.0)
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(_sun_light)
 
 	_add_terrain_and_path()
-	# Batched low-cost forest is always present; a small number of detailed
-	# foreground assets add visual variety without flooding mobile draw calls.
+	# Always build a guaranteed baseline forest and ground cover first. Imported
+	# glTF assets supplement this baseline but can never leave the world bare.
+	_add_fallback_forest()
+	_add_grass_detail()
+	print("BASE_ENVIRONMENT_READY fallback_forest=true grass_instances=", 740 if _is_pc_build() else 620)
 	await _add_polyhaven_models()
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
@@ -1258,6 +1442,27 @@ func _create_fist_visual() -> void:
 		knuckle.position = Vector3(-0.115 + float(i) * 0.077, 0.22, -0.20)
 		knuckle.material_override = _material(Color(0.81, 0.59, 0.46))
 		_fist_visual.add_child(knuckle)
+	# Four curled fingers give the fist a more anatomical silhouette.
+	for i in range(4):
+		var finger := MeshInstance3D.new()
+		var finger_mesh := CapsuleMesh.new()
+		finger_mesh.radius = 0.038
+		finger_mesh.height = 0.17
+		finger.mesh = finger_mesh
+		finger.position = Vector3(-0.115 + float(i) * 0.077, 0.155, -0.245)
+		finger.rotation_degrees.x = 68.0
+		finger.material_override = _material(Color(0.76, 0.53, 0.42))
+		_fist_visual.add_child(finger)
+	var wrist_band := MeshInstance3D.new()
+	var wrist_mesh := CylinderMesh.new()
+	wrist_mesh.top_radius = 0.137
+	wrist_mesh.bottom_radius = 0.137
+	wrist_mesh.height = 0.065
+	wrist_band.mesh = wrist_mesh
+	wrist_band.position = Vector3(0.0, -0.19, 0.20)
+	wrist_band.rotation_degrees.x = -18.0
+	wrist_band.material_override = _material(Color(0.18, 0.20, 0.24))
+	_fist_visual.add_child(wrist_band)
 	var thumb := MeshInstance3D.new()
 	var thumb_mesh := CapsuleMesh.new()
 	thumb_mesh.radius = 0.065
@@ -1285,11 +1490,6 @@ func _update_combat_timers(delta: float) -> void:
 		dodge_button.text = "РЫВОК  %.1f" % dodge_cooldown if dodge_cooldown > 0.0 else "РЫВОК"
 
 func _update_quest_simulation(delta: float) -> void:
-	if not tutorial_seen:
-		tutorial_elapsed += delta
-		if tutorial_elapsed >= 5.0:
-			tutorial_seen = true
-			_show_task_tutorial()
 	if quest_started and not quest_completed:
 		for i in range(enemies.size()):
 			var data: Dictionary = enemies[i]
@@ -1341,7 +1541,10 @@ func _update_quest_simulation(delta: float) -> void:
 			data["phase"] = phase
 			data["flying"] = flying
 			enemies[i] = data
-	_refresh_combat_ui()
+	_combat_ui_refresh_timer += delta
+	if _combat_ui_refresh_timer >= 0.2:
+		_combat_ui_refresh_timer = 0.0
+		_refresh_combat_ui()
 
 func _enemy_pulse_attack(enemy: Node3D) -> void:
 	_set_cube_telegraph(enemy, false)
@@ -1359,8 +1562,12 @@ func _set_cube_telegraph(enemy: Node3D, active: bool) -> void:
 	core.material_override = _material(Color(1.0, 0.26, 0.16) if active else Color(0.24, 0.86, 1.0), true)
 
 func _show_task_tutorial() -> void:
+	if _task_dialog_open or not is_instance_valid(hud_layer):
+		return
+	_task_dialog_open = true
 	var shade := ColorRect.new()
-	shade.color = Color(0, 0, 0, 0.80)
+	_task_tutorial_overlay = shade
+	shade.color = Color(0.015, 0.025, 0.04, 0.56)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud_layer.add_child(shade)
@@ -1373,21 +1580,31 @@ func _show_task_tutorial() -> void:
 	card.offset_bottom = 98
 	shade.add_child(card)
 	var button := Button.new()
+	_task_tutorial_button = button
 	button.text = "▤  ЗАДАНИЯ"
 	button.custom_minimum_size = Vector2(280, 68)
 	button.add_theme_font_size_override("font_size", 22)
 	card.add_child(button)
-	var pulse := create_tween().set_loops()
-	pulse.tween_property(card, "scale", Vector2(1.07, 1.07), 0.55)
-	pulse.tween_property(card, "scale", Vector2.ONE, 0.55)
+	_task_tutorial_tween = create_tween().set_loops()
+	_task_tutorial_tween.tween_property(card, "scale", Vector2(1.035, 1.035), 0.8)
+	_task_tutorial_tween.tween_property(card, "scale", Vector2.ONE, 0.8)
 	button.pressed.connect(func():
+		if is_instance_valid(_task_tutorial_tween):
+			_task_tutorial_tween.kill()
+		_task_dialog_open = false
+		_task_tutorial_overlay = null
+		_task_tutorial_button = null
 		shade.queue_free()
 		_open_first_quest_menu()
 	)
 
 func _open_first_quest_menu() -> void:
+	if _task_dialog_open or not is_instance_valid(hud_layer):
+		return
+	_task_dialog_open = true
 	var shade := ColorRect.new()
-	shade.color = Color(0.01, 0.02, 0.04, 0.88)
+	_quest_overlay = shade
+	shade.color = Color(0.015, 0.025, 0.04, 0.78)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_layer.add_child(shade)
 	var panel := PanelContainer.new()
@@ -1426,8 +1643,22 @@ func _open_first_quest_menu() -> void:
 	accept.custom_minimum_size = Vector2(0, 54)
 	right.add_child(accept)
 	accept.pressed.connect(func():
+		_task_dialog_open = false
+		_quest_overlay = null
+		_quest_close_button = null
 		shade.queue_free()
 		_start_first_quest()
+	)
+	var close_button := Button.new()
+	_quest_close_button = close_button
+	close_button.text = "ЗАКРЫТЬ"
+	close_button.custom_minimum_size = Vector2(0, 42)
+	right.add_child(close_button)
+	close_button.pressed.connect(func():
+		_task_dialog_open = false
+		_quest_overlay = null
+		_quest_close_button = null
+		shade.queue_free()
 	)
 
 func _start_first_quest() -> void:
@@ -1455,7 +1686,7 @@ func _make_quest_cube(index: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "AwakenedCube_%d" % index
 	var lateral := float(index - 1) * 1.55
-	root.global_position = player.global_position + Vector3(lateral, 1.55, -3.35)
+	root.position = player.global_position + Vector3(lateral, 1.55, -3.35)
 	var body := MeshInstance3D.new()
 	body.name = "CubeBody"
 	var cube := BoxMesh.new()
@@ -1577,7 +1808,7 @@ func _play_cube_death(enemy: Node3D, enemy_index: int) -> void:
 	var pattern := enemy_index % 3
 	var debris := Node3D.new()
 	debris.name = "CubeDeathEffect_%d" % enemy_index
-	debris.global_position = origin
+	debris.position = origin
 	add_child(debris)
 
 	# A readable impact ring anchors the effect without using expensive real-time particles.
@@ -1673,6 +1904,7 @@ func _apply_enemy_damage(index: int, damage: int) -> void:
 	data["hp"] = remaining_hp
 	if remaining_hp <= 0:
 		data["dying"] = true
+		quest_kills = mini(quest_kills + 1, 3)
 	enemies[index] = data
 	var core := enemy.get_node_or_null("Core") as MeshInstance3D
 	if core != null:
@@ -1709,6 +1941,7 @@ func _complete_first_quest() -> void:
 	if quest_completed:
 		return
 	quest_completed = true
+	_grant_quest_rewards()
 	player_style = "Мастерство комбо"
 	player_damage = 32
 	combo_stage = 0
@@ -1720,10 +1953,17 @@ func _begin_dodge() -> void:
 	if not started or dodge_cooldown > 0.0 or not is_instance_valid(player):
 		return
 	var stick := Vector2.ZERO
-	if is_instance_valid(joystick):
+	if _is_pc_build():
+		stick.y = float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+		stick.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
+		if stick.length() > 1.0:
+			stick = stick.normalized()
+	elif is_instance_valid(joystick):
 		stick = joystick.get("output")
 	if stick.length() > 0.15:
-		dodge_direction = player.global_transform.basis.x * stick.x - (-player.global_transform.basis.z) * stick.y
+		var right := player.global_transform.basis.x
+		var forward := -player.global_transform.basis.z
+		dodge_direction = right * stick.x - forward * stick.y
 	else:
 		dodge_direction = -player.global_transform.basis.z
 	dodge_direction.y = 0.0
@@ -1783,6 +2023,10 @@ func _refresh_combat_ui() -> void:
 			quest_status_label.text = "Исследуй древний путь"
 	if is_instance_valid(combo_status_label) and combo_window_timer <= 0.0:
 		combo_status_label.text = "КОМБО"
+	if is_instance_valid(quest_journal_button):
+		quest_journal_button.text = "▤  ЗАДАНИЯ" + ("  ✓" if quest_completed else ("  •" if quest_started else ""))
+	if is_instance_valid(quest_journal_panel):
+		_refresh_quest_journal()
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -1818,7 +2062,7 @@ func _build_hud() -> void:
 	status_column.add_child(health_bar)
 
 	quest_status_label = Label.new()
-	quest_status_label.position = Vector2(22.0, 96.0)
+	quest_status_label.position = Vector2(22.0, 154.0)
 	quest_status_label.add_theme_font_size_override("font_size", 14)
 	quest_status_label.add_theme_color_override("font_color", Color(0.77, 0.91, 1.0))
 	root.add_child(quest_status_label)
@@ -1893,6 +2137,15 @@ func _build_hud() -> void:
 	dodge_button.pressed.connect(_begin_dodge)
 	root.add_child(dodge_button)
 
+	quest_journal_button = _make_button("▤  ЗАДАНИЯ")
+	quest_journal_button.name = "QuestJournalButton"
+	quest_journal_button.position = Vector2(18.0, 98.0)
+	quest_journal_button.custom_minimum_size = Vector2(190.0, 46.0)
+	quest_journal_button.add_theme_font_size_override("font_size", 16)
+	_style_action_button(quest_journal_button, true)
+	quest_journal_button.pressed.connect(_open_quest_journal)
+	root.add_child(quest_journal_button)
+
 	var pause_button := _make_button("Ⅱ")
 	pause_button.custom_minimum_size = Vector2(58.0, 58.0)
 	pause_button.anchor_left = 1.0
@@ -1906,7 +2159,251 @@ func _build_hud() -> void:
 	pause_button.pressed.connect(_open_pause_menu)
 	_style_action_button(pause_button, false)
 	root.add_child(pause_button)
+	if _is_pc_build():
+		joystick.hide()
+		attack_button.hide()
+		dodge_button.hide()
+		pause_button.hide()
+		var controls_hint := Label.new()
+		controls_hint.text = "WASD — движение   •   Мышь — обзор   •   ЛКМ / F — атака   •   SPACE — рывок   •   P — пауза   •   CTRL — курсор"
+		controls_hint.anchor_left = 0.5
+		controls_hint.anchor_right = 0.5
+		controls_hint.anchor_top = 1.0
+		controls_hint.anchor_bottom = 1.0
+		controls_hint.offset_left = -390.0
+		controls_hint.offset_right = 390.0
+		controls_hint.offset_top = -34.0
+		controls_hint.offset_bottom = -8.0
+		controls_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		controls_hint.add_theme_font_size_override("font_size", 12)
+		controls_hint.add_theme_color_override("font_color", Color(0.91, 0.94, 1.0, 0.82))
+		root.add_child(controls_hint)
+	_build_quest_journal(root)
 	_refresh_combat_ui()
+
+func _build_quest_journal(root: Control) -> void:
+	quest_journal_panel = PanelContainer.new()
+	quest_journal_panel.name = "QuestJournalPanel"
+	quest_journal_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	quest_journal_panel.offset_left = 52.0
+	quest_journal_panel.offset_right = -52.0
+	quest_journal_panel.offset_top = 42.0
+	quest_journal_panel.offset_bottom = -42.0
+	quest_journal_panel.visible = false
+	quest_journal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	quest_journal_panel.z_index = 30
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.025, 0.035, 0.055, 0.97)
+	panel_style.border_color = Color(0.72, 0.59, 0.35, 0.96)
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(8)
+	panel_style.content_margin_left = 20.0
+	panel_style.content_margin_right = 20.0
+	panel_style.content_margin_top = 18.0
+	panel_style.content_margin_bottom = 18.0
+	quest_journal_panel.add_theme_stylebox_override("panel", panel_style)
+	root.add_child(quest_journal_panel)
+
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	quest_journal_panel.add_child(layout)
+	var header := HBoxContainer.new()
+	layout.add_child(header)
+	var journal_heading := Label.new()
+	journal_heading.text = "ЖУРНАЛ ПУТЕШЕСТВЕННИКА"
+	journal_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	journal_heading.add_theme_font_size_override("font_size", 23)
+	journal_heading.add_theme_color_override("font_color", Color(0.91, 0.82, 0.62))
+	header.add_child(journal_heading)
+	var close := Button.new()
+	close.text = "✕"
+	close.custom_minimum_size = Vector2(44, 40)
+	close.pressed.connect(_close_quest_journal)
+	header.add_child(close)
+	layout.add_child(HSeparator.new())
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 18)
+	layout.add_child(body)
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(260, 0)
+	var left_style := StyleBoxFlat.new()
+	left_style.bg_color = Color(0.055, 0.065, 0.085, 0.96)
+	left_style.border_color = Color(0.32, 0.36, 0.40, 0.8)
+	left_style.set_border_width_all(1)
+	left_style.set_corner_radius_all(5)
+	left_panel.add_theme_stylebox_override("panel", left_style)
+	body.add_child(left_panel)
+	var left_content := VBoxContainer.new()
+	left_content.add_theme_constant_override("separation", 12)
+	left_panel.add_child(left_content)
+	var category := Label.new()
+	category.text = "СЮЖЕТНЫЕ ЗАДАНИЯ"
+	category.add_theme_font_size_override("font_size", 14)
+	category.add_theme_color_override("font_color", Color(0.77, 0.69, 0.53))
+	left_content.add_child(category)
+	var quest_row := Button.new()
+	quest_row.text = "✦  Пробуждение древних"
+	quest_row.custom_minimum_size = Vector2(0, 62)
+	quest_row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	quest_row.add_theme_font_size_override("font_size", 15)
+	quest_row.pressed.connect(_refresh_quest_journal)
+	left_content.add_child(quest_row)
+	var left_hint := Label.new()
+	left_hint.text = "Текущая глава\nПуть странника"
+	left_hint.add_theme_color_override("font_color", Color(0.68, 0.70, 0.73))
+	left_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_content.add_child(left_hint)
+
+	var detail := VBoxContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.add_theme_constant_override("separation", 10)
+	body.add_child(detail)
+	quest_title_label = Label.new()
+	quest_title_label.add_theme_font_size_override("font_size", 24)
+	quest_title_label.add_theme_color_override("font_color", Color(0.94, 0.85, 0.68))
+	detail.add_child(quest_title_label)
+	quest_detail_status = Label.new()
+	quest_detail_status.add_theme_font_size_override("font_size", 13)
+	quest_detail_status.add_theme_color_override("font_color", Color(0.72, 0.82, 0.91))
+	detail.add_child(quest_detail_status)
+	quest_description_label = Label.new()
+	quest_description_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quest_description_label.custom_minimum_size = Vector2(0, 74)
+	quest_description_label.add_theme_font_size_override("font_size", 15)
+	detail.add_child(quest_description_label)
+	var objective_heading := Label.new()
+	objective_heading.text = "ЦЕЛИ ЗАДАНИЯ"
+	objective_heading.add_theme_font_size_override("font_size", 14)
+	objective_heading.add_theme_color_override("font_color", Color(0.83, 0.74, 0.55))
+	detail.add_child(objective_heading)
+	quest_objective_label = Label.new()
+	quest_objective_label.add_theme_font_size_override("font_size", 15)
+	detail.add_child(quest_objective_label)
+	quest_progress_bar = ProgressBar.new()
+	quest_progress_bar.custom_minimum_size = Vector2(0, 14)
+	quest_progress_bar.max_value = 3
+	quest_progress_bar.show_percentage = false
+	detail.add_child(quest_progress_bar)
+	var reward_heading := Label.new()
+	reward_heading.text = "НАГРАДА ЗА ВЫПОЛНЕНИЕ"
+	reward_heading.add_theme_font_size_override("font_size", 14)
+	reward_heading.add_theme_color_override("font_color", Color(0.83, 0.74, 0.55))
+	detail.add_child(reward_heading)
+	quest_reward_label = Label.new()
+	quest_reward_label.add_theme_font_size_override("font_size", 15)
+	quest_reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail.add_child(quest_reward_label)
+	quest_inventory_label = Label.new()
+	quest_inventory_label.add_theme_color_override("font_color", Color(0.72, 0.82, 0.88))
+	quest_inventory_label.add_theme_font_size_override("font_size", 13)
+	detail.add_child(quest_inventory_label)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail.add_child(spacer)
+	var footer := HBoxContainer.new()
+	detail.add_child(footer)
+	quest_account_label = Label.new()
+	quest_account_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quest_account_label.add_theme_color_override("font_color", Color(0.85, 0.79, 0.66))
+	footer.add_child(quest_account_label)
+	quest_accept_button = Button.new()
+	quest_accept_button.custom_minimum_size = Vector2(220, 48)
+	quest_accept_button.pressed.connect(_accept_first_quest)
+	footer.add_child(quest_accept_button)
+	_refresh_quest_journal()
+
+func _open_quest_journal() -> void:
+	if not is_instance_valid(quest_journal_panel):
+		return
+	_cursor_was_captured_before_journal = _is_pc_build() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	quest_journal_panel.visible = true
+	quest_journal_open = true
+	if _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_refresh_quest_journal()
+
+func _close_quest_journal() -> void:
+	if is_instance_valid(quest_journal_panel):
+		quest_journal_panel.visible = false
+	quest_journal_open = false
+	if _cursor_was_captured_before_journal and _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_cursor_was_captured_before_journal = false
+
+func _refresh_quest_journal() -> void:
+	if not is_instance_valid(quest_title_label):
+		return
+	quest_title_label.text = "Пробуждение древних"
+	quest_description_label.text = "У древнего пути пробудились три хранителя. Исследуй поляну, одолей существ и открой мастерство комбо."
+	quest_progress_bar.max_value = 3
+	quest_progress_bar.value = quest_kills
+	if quest_completed:
+		quest_detail_status.text = "ЗАВЕРШЕНО  ·  НАГРАДА ВЫДАНА АВТОМАТИЧЕСКИ"
+		quest_objective_label.text = "✓ Побеждено хранителей: 3 / 3"
+		quest_accept_button.text = "ЗАДАНИЕ ВЫПОЛНЕНО"
+		quest_accept_button.disabled = true
+	elif quest_started:
+		quest_detail_status.text = "АКТИВНОЕ ЗАДАНИЕ"
+		quest_objective_label.text = "Победить хранителей: %d / 3" % quest_kills
+		quest_accept_button.text = "ЗАДАНИЕ ПРИНЯТО"
+		quest_accept_button.disabled = true
+	else:
+		quest_detail_status.text = "НОВОЕ СЮЖЕТНОЕ ЗАДАНИЕ"
+		quest_objective_label.text = "Победить хранителей: 0 / 3"
+		quest_accept_button.text = "ПРИНЯТЬ ЗАДАНИЕ"
+		quest_accept_button.disabled = false
+	quest_reward_label.text = "150 опыта приключений\n100 золотых монет\nПечать странника ×1"
+	quest_inventory_label.text = "В сумке: Печать странника ×%d" % int(player_inventory.get("wanderer_seal", 0))
+	quest_account_label.text = "ОПЫТ %d     МОНЕТЫ %d" % [player_adventure_xp, player_gold]
+
+func _accept_first_quest() -> void:
+	if quest_started or quest_completed:
+		return
+	_start_first_quest()
+	_refresh_quest_journal()
+	_close_quest_journal()
+
+func _load_game_progress() -> void:
+	var config := ConfigFile.new()
+	if config.load(SAVE_PROGRESS_PATH) != OK:
+		return
+	player_gold = int(config.get_value("player", "gold", 0))
+	player_adventure_xp = int(config.get_value("player", "adventure_xp", 0))
+	quest_completed = bool(config.get_value("quests", "first_completed", false))
+	quest_reward_given = bool(config.get_value("quests", "first_reward_given", quest_completed))
+	if config.has_section("inventory"):
+		for key in config.get_section_keys("inventory"):
+			player_inventory[key] = int(config.get_value("inventory", key, 0))
+	if quest_completed:
+		quest_started = false
+		quest_kills = 3
+		player_damage = 32
+		player_style = "Мастерство комбо"
+
+func _save_game_progress() -> void:
+	var config := ConfigFile.new()
+	config.set_value("player", "gold", player_gold)
+	config.set_value("player", "adventure_xp", player_adventure_xp)
+	config.set_value("quests", "first_completed", quest_completed)
+	config.set_value("quests", "first_reward_given", quest_reward_given)
+	for key in player_inventory.keys():
+		config.set_value("inventory", str(key), int(player_inventory[key]))
+	var error_code := config.save(SAVE_PROGRESS_PATH)
+	if error_code != OK:
+		push_warning("Could not save player progress: %s" % error_string(error_code))
+
+func _grant_quest_rewards() -> void:
+	if quest_reward_given:
+		return
+	player_gold += 100
+	player_adventure_xp += 150
+	player_inventory["wanderer_seal"] = int(player_inventory.get("wanderer_seal", 0)) + 1
+	quest_reward_given = true
+	_save_game_progress()
+	_refresh_quest_journal()
+	_show_message("Награда получена: +150 опыта, +100 монет, Печать странника ×1")
 
 func _style_action_button(button: Button, primary: bool) -> void:
 	button.focus_mode = Control.FOCUS_NONE
@@ -2059,14 +2556,26 @@ func _add_grass_detail() -> void:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	blade.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	var grass_material := StandardMaterial3D.new()
-	grass_material.albedo_color = Color(0.23,0.38,0.19)
-	grass_material.roughness = 1.0
-	grass_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var grass_shader := Shader.new()
+	grass_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform bool sway_enabled = true;
+void vertex() {
+ if (sway_enabled) {
+  float phase = TIME * 1.45 + MODEL_MATRIX[3].x * 0.73 + MODEL_MATRIX[3].z * 0.61;
+  VERTEX.x += sin(phase) * 0.075 * VERTEX.y;
+  VERTEX.z += cos(phase * 0.83) * 0.045 * VERTEX.y;
+ }
+}
+void fragment() { ALBEDO = vec3(0.23, 0.38, 0.19); ROUGHNESS = 1.0; }
+"""
+	_grass_sway_material = ShaderMaterial.new()
+	_grass_sway_material.shader = grass_shader
+	_grass_sway_material.set_shader_parameter("sway_enabled", _sway_grass_enabled)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 612903
-	var count := 620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750)
+	var count := 740 if _is_pc_build() else (620 if _quality_profile_name == "performance" else (1150 if _quality_profile_name == "balanced" else 1750))
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = blade
@@ -2087,7 +2596,7 @@ func _add_grass_detail() -> void:
 	var grass_node := MultiMeshInstance3D.new()
 	grass_node.name = "DenseIndividualGrassTufts"
 	grass_node.multimesh = batch
-	grass_node.material_override = grass_material
+	grass_node.material_override = _grass_sway_material
 	grass_node.visibility_range_end = 34.0
 	add_child(grass_node)
 
@@ -2140,7 +2649,7 @@ func _add_polyhaven_models() -> bool:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 87123
-	var tree_count := 18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42)
+	var tree_count := 30 if _is_pc_build() else (18 if _quality_profile_name == "performance" else (30 if _quality_profile_name == "balanced" else 42))
 	for i in range(tree_count):
 		var x := rng.randf_range(-30.0, 30.0)
 		var z := rng.randf_range(-29.0, 23.0)
@@ -2157,7 +2666,7 @@ func _add_polyhaven_models() -> bool:
 		await get_tree().process_frame
 
 	if not foliage_scenes.is_empty():
-		var foliage_count := 80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190)
+		var foliage_count := 115 if _is_pc_build() else (80 if _quality_profile_name == "performance" else (130 if _quality_profile_name == "balanced" else 190))
 		for i in range(foliage_count):
 			var x := rng.randf_range(-31.0, 31.0)
 			var z := rng.randf_range(-29.0, 23.0)
@@ -2174,7 +2683,7 @@ func _add_polyhaven_models() -> bool:
 			await get_tree().process_frame
 
 	if not rock_scenes.is_empty():
-		for i in range(5):
+		for i in range(7 if _is_pc_build() else 5):
 			var rock := rock_scenes[rng.randi_range(0, rock_scenes.size() - 1)].instantiate()
 			rock.position = Vector3(rng.randf_range(-28.0, 28.0), 0.0, rng.randf_range(-26.0, 23.0))
 			rock.rotation.y = rng.randf_range(0.0, TAU)
@@ -2206,6 +2715,8 @@ func _add_world_instance(instance: Node3D, visible_distance: float, lod_type: St
 		hit_body.add_child(hit_shape)
 		instance.add_child(hit_body)
 	add_child(instance)
+	if lod_type == "tree" or lod_type == "foliage":
+		_sway_nodes.append({"node": instance, "origin": instance.rotation, "phase": float(_sway_nodes.size()) * 1.71, "kind": lod_type})
 	var lod := _make_mobile_lod_proxy(lod_type)
 	lod.transform = instance.transform
 	_set_geometry_visibility(lod, near_distance, visible_distance)
