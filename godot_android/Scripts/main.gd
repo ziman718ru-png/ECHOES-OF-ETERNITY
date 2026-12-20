@@ -217,7 +217,8 @@ func _ready() -> void:
 		_open_pause_menu()
 		var pause_opens := get_tree().paused and is_instance_valid(_pause_menu_layer)
 		_close_pause_menu()
-		await get_tree().process_frame
+		# Allow queued UI nodes and pressed-button tweens to be freed before CI exits.
+		await get_tree().create_timer(0.9).timeout
 		var pause_closes := not get_tree().paused and _pause_menu_layer == null
 		if assets_ok and touch_ui_hidden and notebook_visible and ctrl_releases and ctrl_recaptures and journal_opens and quest_accepted and rewards_auto_granted and rewards_only_once and completed_state_visible and fullscreen_handler_ready and pause_opens and pause_closes:
 			print("QUEST_REWARD_AUTO_GRANT_OK gold=", player_gold, " xp=", player_adventure_xp, " seal=", player_inventory.get("wanderer_seal", 0))
