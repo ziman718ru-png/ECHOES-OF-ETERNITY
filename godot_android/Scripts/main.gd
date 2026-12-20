@@ -2021,12 +2021,13 @@ func _build_world() -> void:
 	add_child(_sun_light)
 
 	_add_terrain_and_path()
-	# Always build a guaranteed baseline forest and ground cover first. Imported
-	# glTF assets supplement this baseline but can never leave the world bare.
-	_add_fallback_forest()
+	# Prefer the downloaded, textured tree models. Primitive fallback trees are
+	# created only when the imported asset manifest is genuinely unavailable.
+	var imported_forest_ready := await _add_polyhaven_models()
+	if not imported_forest_ready:
+		_add_fallback_forest()
 	_add_grass_detail()
-	print("BASE_ENVIRONMENT_READY fallback_forest=true grass_instances=", 740 if _is_pc_build() else 620)
-	await _add_polyhaven_models()
+	print("BASE_ENVIRONMENT_READY imported_trees=", imported_forest_ready, " grass_instances=", 740 if _is_pc_build() else 620)
 	_add_portal(Vector3(0, 0, -19))
 	_add_crystal(Vector3(4, 0, -8))
 	_add_crystal(Vector3(-5, 0, -12))
