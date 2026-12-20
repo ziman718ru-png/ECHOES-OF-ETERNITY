@@ -592,12 +592,17 @@ float pine_layer(float x, float y, float count, float base_y, float min_h, float
 	float cell_x = x * count;
 	float cell = floor(cell_x);
 	float local_x = fract(cell_x) - 0.5;
-	float tree_height = mix(min_h, max_h, hash12(vec2(cell, count * 1.73)));
+	float seed = hash12(vec2(cell, count * 1.73));
+	if (seed < 0.12) {
+		return 0.0;
+	}
+	float tree_height = mix(min_h, max_h, seed);
 	float tree_top = base_y - tree_height;
 	float along_tree = clamp((y - tree_top) / tree_height, 0.0, 1.0);
-	float half_width = mix(0.012, 0.46, along_tree);
+	float branch_profile = 0.91 + 0.09 * sin(along_tree * 18.0 + seed * 5.0);
+	float half_width = mix(0.008, 0.42, pow(along_tree, 0.92)) * branch_profile;
 	float shape = 1.0 - smoothstep(half_width, half_width + 0.018, abs(local_x));
-	float vertical = smoothstep(tree_top - 0.012, tree_top + 0.012, y);
+	float vertical = smoothstep(tree_top - 0.010, tree_top + 0.010, y);
 	vertical *= 1.0 - smoothstep(base_y - 0.012, base_y + 0.012, y);
 	return shape * vertical;
 }
@@ -622,27 +627,31 @@ void fragment() {
 	clouds *= 0.44;
 	color = mix(color, vec3(1.0, 0.84, 0.64), clouds);
 
-	float distant_peak = exp(-pow((uv.x - 0.68) * 5.1, 2.0)) * 0.205;
-	distant_peak += exp(-pow((uv.x - 0.48) * 8.0, 2.0)) * 0.070;
-	float mountain_ridge = 0.445 - distant_peak + (fbm(vec2(uv.x * 5.2, 2.1)) - 0.5) * 0.055;
+	float distant_peak = exp(-pow((uv.x - 0.61) * 7.5, 2.0)) * 0.115;
+	distant_peak += exp(-pow((uv.x - 0.69) * 7.0, 2.0)) * 0.195;
+	distant_peak += exp(-pow((uv.x - 0.77) * 8.5, 2.0)) * 0.145;
+	distant_peak += exp(-pow((uv.x - 0.84) * 10.0, 2.0)) * 0.075;
+	float ridge_detail = (fbm(vec2(uv.x * 18.0, 3.2)) - 0.5) * 0.092;
+	ridge_detail += (fbm(vec2(uv.x * 37.0, 6.4)) - 0.5) * 0.032;
+	float mountain_ridge = 0.440 - distant_peak + ridge_detail;
 	float mountain_mask = smoothstep(mountain_ridge - 0.004, mountain_ridge + 0.004, uv.y);
-	vec3 mountain_color = mix(vec3(0.88, 0.27, 0.31), vec3(0.64, 0.20, 0.34), smoothstep(0.25, 0.62, uv.y));
+	vec3 mountain_color = mix(vec3(0.91, 0.29, 0.31), vec3(0.65, 0.18, 0.34), smoothstep(0.24, 0.64, uv.y));
 	color = mix(color, mountain_color, mountain_mask);
 
 	float ridge_2 = 0.505 + (fbm(vec2(uv.x * 7.8, 4.4)) - 0.5) * 0.040;
 	float ridge_2_mask = smoothstep(ridge_2 - 0.008, ridge_2 + 0.008, uv.y);
 	color = mix(color, vec3(0.36, 0.16, 0.36), ridge_2_mask);
 
-	float far_forest = pine_layer(uv.x, uv.y, 48.0, 0.565, 0.060, 0.145);
-	far_forest = max(far_forest, pine_layer(uv.x + 0.018, uv.y, 66.0, 0.575, 0.035, 0.095));
-	color = mix(color, vec3(0.29, 0.105, 0.31), far_forest);
+	float far_forest = pine_layer(uv.x, uv.y, 45.0, 0.565, 0.030, 0.090);
+	far_forest = max(far_forest, pine_layer(uv.x + 0.018, uv.y, 61.0, 0.575, 0.025, 0.070));
+	color = mix(color, vec3(0.30, 0.115, 0.32), far_forest);
 
-	float mid_forest = pine_layer(uv.x + 0.013, uv.y, 34.0, 0.775, 0.14, 0.29);
-	mid_forest = max(mid_forest, pine_layer(uv.x - 0.021, uv.y, 52.0, 0.795, 0.10, 0.22));
+	float mid_forest = pine_layer(uv.x + 0.013, uv.y, 31.0, 0.785, 0.085, 0.195);
+	mid_forest = max(mid_forest, pine_layer(uv.x - 0.021, uv.y, 46.0, 0.800, 0.065, 0.155));
 	color = mix(color, vec3(0.105, 0.055, 0.16), mid_forest);
 
-	float foreground = pine_layer(uv.x + 0.027, uv.y, 25.0, 1.04, 0.27, 0.49);
-	foreground = max(foreground, pine_layer(uv.x - 0.016, uv.y, 43.0, 1.03, 0.19, 0.37));
+	float foreground = pine_layer(uv.x + 0.027, uv.y, 23.0, 1.04, 0.15, 0.32);
+	foreground = max(foreground, pine_layer(uv.x - 0.016, uv.y, 39.0, 1.03, 0.11, 0.25));
 	color = mix(color, vec3(0.055, 0.045, 0.105), foreground);
 
 	float valley_darkening = smoothstep(0.72, 1.0, uv.y) * 0.48;
