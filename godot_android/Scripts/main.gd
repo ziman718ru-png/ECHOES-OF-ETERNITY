@@ -3444,15 +3444,129 @@ func _make_button(label_text: String) -> Button:
 	button.button_down.connect(_play_ui_sound.bind("click"))
 	return button
 
+func _toggle_fullscreen() -> void:
+	if not _is_pc_build() or DisplayServer.get_name() == "headless":
+		return
+	var current_mode := DisplayServer.window_get_mode()
+	if current_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or current_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		DisplayServer.window_set_mode(_windowed_mode_before_fullscreen)
+	else:
+		_windowed_mode_before_fullscreen = current_mode
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
 func _open_pause_menu() -> void:
+	if is_instance_valid(_pause_menu_layer):
+		return
 	_play_ui_sound("back")
-	var dialog := ConfirmationDialog.new()
-	dialog.title = "ПАУЗА"
-	dialog.dialog_text = "Продолжить путешествие?"
-	dialog.confirmed.connect(func(): dialog.queue_free())
-	dialog.canceled.connect(dialog.queue_free)
-	add_child(dialog)
-	dialog.popup_centered(Vector2i(360, 180))
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+
+	_pause_menu_layer = CanvasLayer.new()
+	_pause_menu_layer.name = "PauseMenuLayer"
+	_pause_menu_layer.layer = 30
+	_pause_menu_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_pause_menu_layer)
+
+	var root := Control.new()
+	root.name = "PauseMenuController"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.process_mode = Node.PROCESS_MODE_ALWAYS
+	root.set_script(load("res://Scripts/pause_menu_controller.gd"))
+	root.escape_pressed.connect(_close_pause_menu)
+	root.fullscreen_pressed.connect(_toggle_fullscreen)
+	_pause_menu_layer.add_child(root)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.012, 0.018, 0.035, 0.78)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(dim)
+
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -205.0
+	panel.offset_right = 205.0
+	panel.offset_top = -215.0
+	panel.offset_bottom = 215.0
+	panel.custom_minimum_size = Vector2(410.0, 430.0)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.035, 0.045, 0.075, 0.97)
+	panel_style.border_color = Color(0.68, 0.55, 0.38, 0.86)
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(10)
+	panel_style.set_content_margin_all(28.0)
+	panel.add_theme_stylebox_override("panel", panel_style)
+	root.add_child(panel)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 13)
+	panel.add_child(column)
+
+	var title := Label.new()
+	title.text = "ПАУЗА"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_color_override("font_color", Color(0.96, 0.86, 0.69))
+	column.add_child(title)
+
+	var subtitle := Label.new()
+	subtitle.text = "ПУТЕШЕСТВИЕ ПРИОСТАНОВЛЕНО"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 11)
+	subtitle.add_theme_color_override("font_color", Color(0.65, 0.75, 0.88, 0.9))
+	column.add_child(subtitle)
+
+	var separator := ColorRect.new()
+	separator.custom_minimum_size = Vector2(0.0, 1.0)
+	separator.color = Color(0.68, 0.55, 0.38, 0.55)
+	column.add_child(separator)
+
+	var continue_button := _make_button("ПРОДОЛЖИТЬ")
+	continue_button.custom_minimum_size = Vector2(0.0, 54.0)
+	_style_menu_button(continue_button, true)
+	continue_button.pressed.connect(_close_pause_menu)
+	_wire_menu_button_animation(continue_button)
+	column.add_child(continue_button)
+
+	var title_button := _make_button("В ГЛАВНОЕ МЕНЮ")
+	title_button.custom_minimum_size = Vector2(0.0, 54.0)
+	_style_menu_button(title_button, false)
+	title_button.pressed.connect(_return_to_main_menu_from_pause)
+	_wire_menu_button_animation(title_button)
+	column.add_child(title_button)
+
+	var quit_button := _make_button("ВЫЙТИ ИЗ ИГРЫ")
+	quit_button.custom_minimum_size = Vector2(0.0, 54.0)
+	_style_menu_button(quit_button, false)
+	quit_button.pressed.connect(_exit_game)
+	_wire_menu_button_animation(quit_button)
+	column.add_child(quit_button)
+
+	var hint := Label.new()
+	hint.text = "ESC — продолжить     F11 — полный экран"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.67, 0.73, 0.82, 0.78))
+	column.add_child(hint)
+
+func _close_pause_menu() -> void:
+	get_tree().paused = false
+	if is_instance_valid(_pause_menu_layer):
+		_pause_menu_layer.queue_free()
+	_pause_menu_layer = null
+	if started and _is_pc_build():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _return_to_main_menu_from_pause() -> void:
+	get_tree().paused = false
+	if is_instance_valid(_pause_menu_layer):
+		_pause_menu_layer.queue_free()
+	_pause_menu_layer = null
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().reload_current_scene()
 
 func _show_message(message: String) -> void:
 	if is_instance_valid(combat_message_label):
