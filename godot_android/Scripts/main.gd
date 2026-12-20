@@ -6,10 +6,13 @@ const CONTENT_MANIFEST_URL := "https://github.com/ziman718ru-png/ECHOES-OF-ETERN
 const CONTENT_PATH := "user://downloads/ECHOES_CONTENT.pck"
 const CONTENT_TEMP_PATH := "user://downloads/ECHOES_CONTENT.pck.part"
 const CONTENT_VERSION_PATH := "user://downloads/content_version.txt"
-const PARALLEL_DOWNLOAD_STREAMS := 6
+const PARALLEL_DOWNLOAD_STREAMS := 4
 const DOWNLOAD_RANGE_MIN_SIZE := 8 * 1024 * 1024
 const DOWNLOAD_CHUNK_RETRIES := 2
 const DOWNLOAD_BUFFER_SIZE := 512 * 1024
+const DOWNLOAD_CHUNK_TIMEOUT := 90.0
+const DOWNLOAD_SINGLE_TIMEOUT := 180.0
+const DOWNLOAD_RETRY_DELAY := 1.5
 
 var player: Node3D
 var camera: Camera3D
@@ -42,6 +45,7 @@ var _parallel_download_merge_active := false
 var _parallel_download_total_bytes := 0
 var _parallel_download_completed_chunks := 0
 var _parallel_merge_bytes := 0
+var _single_download_attempts := 0
 var started := false
 var pulse_cooldown := 0.0
 var yaw := 0.0
@@ -1396,6 +1400,7 @@ func _begin_resource_download() -> void:
 		return
 	loading_active = true
 	_loading_tracks_file_download = false
+	_single_download_attempts = 0
 	_pending_content_size_bytes = 0
 	_pending_content_sha256 = ""
 	_clear_parallel_downloads(true)
@@ -1523,8 +1528,8 @@ func _start_parallel_content_download() -> void:
 
 		_parallel_download_chunks.append(chunk)
 
-	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ · %d ПАРАЛЛЕЛЬНЫХ ПОТОКА" % chunk_count
-	loading_details_label.text = "ПОДГОТОВКА ЧАСТЕЙ ПАКЕТА…"
+	loading_label.text = "ЗАГРУЗКА ИГРОВЫХ РЕСУРСОВ"
+	loading_details_label.text = "ПОДГОТОВКА ЗАГРУЗКИ…"
 	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
 	loading_eta_label.text = "ОСТАЛОСЬ: рассчитываем…"
 	loading_bar.value = 0.0
@@ -1550,7 +1555,7 @@ func _start_parallel_download_chunk(index: int, attempt: int) -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(part_path))
 
 	var request := HTTPRequest.new()
-	request.timeout = 0.0
+	request.timeout = DOWNLOAD_CHUNK_TIMEOUT
 	request.use_threads = true
 	request.download_chunk_size = DOWNLOAD_BUFFER_SIZE
 	request.max_redirects = 8
@@ -1659,8 +1664,9 @@ func _fallback_to_single_download(reason: String) -> void:
 		return
 	push_warning("Parallel range download fallback: %s" % reason)
 	_clear_parallel_downloads(true)
-	loading_label.text = "ПЕРЕКЛЮЧЕНИЕ НА ОБЫЧНУЮ ЗАГРУЗКУ…"
-	loading_details_label.text = "СОЕДИНЕНИЕ ПЕРЕЗАПУСКАЕТСЯ В ОДИН ПОТОК"
+	_single_download_attempts = 0
+	loading_label.text = "ЗАГРУЗКА ИГРОВЫХ РЕСУРСОВ"
+	loading_details_label.text = "ПЕРЕПОДКЛЮЧЕНИЕ К СЕРВЕРУ…"
 	_reset_loading_metrics()
 	_start_single_content_download()
 
@@ -1750,16 +1756,17 @@ func _start_single_content_download() -> void:
 	if FileAccess.file_exists(CONTENT_TEMP_PATH):
 		DirAccess.remove_absolute(temp_absolute)
 	download_request = HTTPRequest.new()
-	download_request.timeout = 0.0
+	download_request.timeout = DOWNLOAD_SINGLE_TIMEOUT
 	download_request.use_threads = true
 	download_request.download_chunk_size = DOWNLOAD_BUFFER_SIZE
+	download_request.max_redirects = 8
 	download_request.download_file = temp_absolute
 	add_child(download_request)
 	download_request.request_completed.connect(_on_content_downloaded)
 	_loading_tracks_file_download = true
 	_reset_loading_metrics()
-	loading_label.text = "ЗАГРУЗКА РЕСУРСОВ · ОДИН ПОТОК"
-	loading_details_label.text = "ОЖИДАНИЕ ДАННЫХ О РАЗМЕРЕ ПАКЕТА"
+	loading_label.text = "ЗАГРУЗКА ИГРОВЫХ РЕСУРСОВ"
+	loading_details_label.text = "ПОЛУЧЕНИЕ ДАННЫХ ОТ СЕРВЕРА…"
 	loading_speed_label.text = "СКОРОСТЬ ЗАГРУЗКИ: 0,00 МБ/с"
 	loading_eta_label.text = "ОСТАЛОСЬ: рассчитываем…"
 	loading_bar.value = 0.0
@@ -1770,7 +1777,8 @@ func _start_single_content_download() -> void:
 func _on_content_downloaded(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 	_loading_tracks_file_download = false
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200 or not FileAccess.file_exists(CONTENT_TEMP_PATH):
-		_try_cached_content_or_fail("Загрузка обновления не удалась (HTTP %d)." % response_code)
+		var failure_message := "Загрузка обновления не удалась (HTTP %d, код сети %d)." % [response_code, result]
+		_retry_single_content_download(failure_message)
 		return
 
 	var temporary := ProjectSettings.globalize_path(CONTENT_TEMP_PATH)
@@ -1820,7 +1828,32 @@ func _on_content_downloaded(result: int, response_code: int, _headers: PackedStr
 		download_request.queue_free()
 	download_request = null
 	_clear_parallel_downloads(true)
+	_single_download_attempts = 0
 	_start_world()
+
+func _retry_single_content_download(reason: String) -> void:
+	if _single_download_attempts >= DOWNLOAD_CHUNK_RETRIES:
+		_try_cached_content_or_fail(reason)
+		return
+
+	_single_download_attempts += 1
+	var attempt_number := _single_download_attempts
+	loading_label.text = "СОЕДИНЕНИЕ ПРЕРВАНО · ПОВТОР %d/%d" % [attempt_number, DOWNLOAD_CHUNK_RETRIES]
+	loading_details_label.text = "ПЕРЕЗАПУСКАЕМ ЗАГРУЗКУ. НЕ ЗАКРЫВАЙ ИГРУ."
+	loading_speed_label.text = "СКОРОСТЬ: 0,00 МБ/с"
+	loading_eta_label.text = "ОСТАЛОСЬ: ПЕРЕСЧИТАЕМ ПОСЛЕ ПОДКЛЮЧЕНИЯ"
+	_reset_loading_metrics()
+
+	if is_instance_valid(download_request):
+		download_request.cancel_request()
+		download_request.queue_free()
+	download_request = null
+	if FileAccess.file_exists(CONTENT_TEMP_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONTENT_TEMP_PATH))
+
+	await get_tree().create_timer(DOWNLOAD_RETRY_DELAY * float(attempt_number)).timeout
+	if loading_active and not started:
+		_start_single_content_download()
 
 func _try_cached_content_or_fail(message: String) -> void:
 	_loading_tracks_file_download = false
