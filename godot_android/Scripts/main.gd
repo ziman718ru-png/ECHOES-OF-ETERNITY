@@ -67,6 +67,8 @@ var dodge_direction := Vector3.ZERO
 var _fist_visual: Node3D
 var _fist_visual_home := Vector3(0.53, -0.46, -0.94)
 var _attack_tween: Tween
+var _arcane_idle_rune: Node3D
+var _arcane_idle_clock := 0.0
 var _camera_home_position := Vector3(0.0, 1.62, 0.0)
 
 # Adaptive mobile quality controller.
@@ -412,6 +414,12 @@ func _process(delta: float) -> void:
 		_update_dynamic_quality(delta)
 		_update_quest_simulation(delta)
 		_update_combat_timers(delta)
+		if is_instance_valid(_arcane_idle_rune):
+			_arcane_idle_clock += delta
+			_arcane_idle_rune.rotation.z = _arcane_idle_clock * 0.62
+			_arcane_idle_rune.rotation.x = sin(_arcane_idle_clock * 0.75) * 0.10
+			var rune_pulse := 1.0 + sin(_arcane_idle_clock * 2.4) * 0.035
+			_arcane_idle_rune.scale = Vector3.ONE * rune_pulse
 	pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
 
 func _physics_process(delta: float) -> void:
@@ -1424,133 +1432,78 @@ func _material(color: Color, glow: bool = false) -> StandardMaterial3D:
 
 
 func _create_fist_visual() -> void:
-	# First-person arcane gauntlet: an open casting hand with a luminous palm crest.
-	# Procedural low-poly parts keep the same asset in Android and Windows builds.
+	# Detailed cosmetic runic gauntlet. Its geometry is shared with the standalone preview scene.
 	_fist_visual = Node3D.new()
 	_fist_visual.name = "FirstPersonArcaneHand"
 	_fist_visual.position = _fist_visual_home
 	camera.add_child(_fist_visual)
 
-	var sleeve := MeshInstance3D.new()
-	var sleeve_mesh := CapsuleMesh.new()
-	sleeve_mesh.radius = 0.135
-	sleeve_mesh.height = 0.62
-	sleeve.mesh = sleeve_mesh
-	sleeve.position = Vector3(0.0, -0.16, 0.22)
-	sleeve.rotation_degrees.x = -18.0
-	sleeve.material_override = _material(Color(0.075, 0.105, 0.16))
-	_fist_visual.add_child(sleeve)
+	var gauntlet := Node3D.new()
+	gauntlet.name = "RunicArcaneGauntlet"
+	gauntlet.set_script(load("res://Scripts/armored_hand_preview.gd"))
+	gauntlet.set("preview_mode", false)
+	gauntlet.position = Vector3(0.0, -0.035, 0.06)
+	gauntlet.rotation_degrees = Vector3(-16.0, 0.0, -2.0)
+	gauntlet.scale = Vector3.ONE * 0.68
+	_fist_visual.add_child(gauntlet)
 
-	var cuff := MeshInstance3D.new()
-	var cuff_mesh := CylinderMesh.new()
-	cuff_mesh.top_radius = 0.15
-	cuff_mesh.bottom_radius = 0.17
-	cuff_mesh.height = 0.14
-	cuff.mesh = cuff_mesh
-	cuff.position = Vector3(0.0, -0.015, 0.055)
-	cuff.rotation_degrees.x = -18.0
-	cuff.material_override = _material(Color(0.55, 0.37, 0.19), true)
-	_fist_visual.add_child(cuff)
+	# A restrained orbiting sigil keeps the palm crystal alive even while idle.
+	_arcane_idle_rune = Node3D.new()
+	_arcane_idle_rune.name = "PalmOrbitSigil"
+	_arcane_idle_rune.position = Vector3(0.0, 0.265, -0.525)
+	gauntlet.add_child(_arcane_idle_rune)
 
-	var palm := MeshInstance3D.new()
-	var palm_mesh := SphereMesh.new()
-	palm_mesh.radius = 0.16
-	palm_mesh.height = 0.25
-	palm.mesh = palm_mesh
-	palm.position = Vector3(0.0, 0.055, -0.12)
-	palm.scale = Vector3(0.98, 0.72, 0.92)
-	palm.material_override = _material(Color(0.19, 0.23, 0.30))
-	_fist_visual.add_child(palm)
+	var outer_ring := MeshInstance3D.new()
+	var outer_mesh := TorusMesh.new()
+	outer_mesh.inner_radius = 0.155
+	outer_mesh.outer_radius = 0.169
+	outer_mesh.rings = 28
+	outer_mesh.ring_segments = 10
+	outer_ring.mesh = outer_mesh
+	outer_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	outer_ring.material_override = _arcane_material(Color(0.18, 0.74, 1.0), 1.45)
+	_arcane_idle_rune.add_child(outer_ring)
 
-	# Open fingers are slightly spread, with separate dark joints and silver caps.
-	var finger_x := [-0.145, -0.048, 0.048, 0.145]
-	var finger_lengths := [0.235, 0.285, 0.265, 0.215]
-	for i in range(4):
-		var finger := MeshInstance3D.new()
-		var finger_mesh := CapsuleMesh.new()
-		finger_mesh.radius = 0.031 if i == 3 else 0.034
-		finger_mesh.height = float(finger_lengths[i])
-		finger.mesh = finger_mesh
-		finger.position = Vector3(finger_x[i], 0.065, -0.24 - float(i % 2) * 0.015)
-		finger.rotation_degrees = Vector3(90.0, 0.0, (float(i) - 1.5) * 3.0)
-		finger.material_override = _material(Color(0.13, 0.17, 0.23))
-		_fist_visual.add_child(finger)
+	var inner_ring := MeshInstance3D.new()
+	var inner_mesh := TorusMesh.new()
+	inner_mesh.inner_radius = 0.103
+	inner_mesh.outer_radius = 0.112
+	inner_mesh.rings = 24
+	inner_mesh.ring_segments = 8
+	inner_ring.mesh = inner_mesh
+	inner_ring.rotation_degrees = Vector3(90.0, 22.0, 0.0)
+	inner_ring.material_override = _arcane_material(Color(0.62, 0.42, 1.0), 1.25)
+	_arcane_idle_rune.add_child(inner_ring)
 
-		var knuckle := MeshInstance3D.new()
-		var knuckle_mesh := SphereMesh.new()
-		knuckle_mesh.radius = 0.041
-		knuckle_mesh.height = 0.065
-		knuckle.mesh = knuckle_mesh
-		knuckle.position = Vector3(finger_x[i], 0.092, -0.245)
-		knuckle.scale = Vector3(1.0, 0.55, 0.82)
-		knuckle.material_override = _material(Color(0.63, 0.70, 0.79), true)
-		_fist_visual.add_child(knuckle)
+	for rune_index in range(4):
+		var angle := TAU * float(rune_index) / 4.0
+		var mote := MeshInstance3D.new()
+		var mote_mesh := SphereMesh.new()
+		mote_mesh.radius = 0.018
+		mote_mesh.height = 0.036
+		mote_mesh.radial_segments = 10
+		mote_mesh.rings = 6
+		mote.mesh = mote_mesh
+		mote.position = Vector3(cos(angle) * 0.16, sin(angle) * 0.16, 0.0)
+		mote.material_override = _arcane_material(Color(0.72, 0.91, 1.0), 1.8)
+		_arcane_idle_rune.add_child(mote)
 
-		var fingertip := MeshInstance3D.new()
-		var tip_mesh := SphereMesh.new()
-		tip_mesh.radius = 0.026
-		tip_mesh.height = 0.04
-		fingertip.mesh = tip_mesh
-		fingertip.position = Vector3(finger_x[i], 0.055, -0.24 - float(finger_lengths[i]) * 0.78)
-		fingertip.material_override = _material(Color(0.36, 0.48, 0.60), true)
-		_fist_visual.add_child(fingertip)
-
-	var thumb := MeshInstance3D.new()
-	var thumb_mesh := CapsuleMesh.new()
-	thumb_mesh.radius = 0.048
-	thumb_mesh.height = 0.22
-	thumb.mesh = thumb_mesh
-	thumb.position = Vector3(0.19, 0.015, -0.13)
-	thumb.rotation_degrees = Vector3(24.0, 0.0, -52.0)
-	thumb.material_override = _material(Color(0.14, 0.18, 0.25))
-	_fist_visual.add_child(thumb)
-
-	# Three layered armor plates and engraved trim across the back of the hand.
-	var dorsal := MeshInstance3D.new()
-	var dorsal_mesh := SphereMesh.new()
-	dorsal_mesh.radius = 0.145
-	dorsal_mesh.height = 0.12
-	dorsal.mesh = dorsal_mesh
-	dorsal.position = Vector3(0.0, 0.145, -0.135)
-	dorsal.scale = Vector3(1.22, 0.42, 0.88)
-	dorsal.material_override = _material(Color(0.33, 0.43, 0.56), true)
-	_fist_visual.add_child(dorsal)
-
-	var palm_glyph := MeshInstance3D.new()
-	var glyph_mesh := TorusMesh.new()
-	glyph_mesh.inner_radius = 0.065
-	glyph_mesh.outer_radius = 0.082
-	glyph_mesh.rings = 20
-	glyph_mesh.ring_segments = 8
-	palm_glyph.mesh = glyph_mesh
-	palm_glyph.position = Vector3(0.0, 0.19, -0.13)
-	palm_glyph.rotation_degrees.x = 90.0
-	palm_glyph.material_override = _material(Color(0.16, 0.70, 1.0), true)
-	_fist_visual.add_child(palm_glyph)
-
-	var palm_crystal := MeshInstance3D.new()
-	var crystal_mesh := PrismMesh.new()
-	crystal_mesh.size = Vector3(0.095, 0.15, 0.095)
-	palm_crystal.mesh = crystal_mesh
-	palm_crystal.position = Vector3(0.0, 0.205, -0.13)
-	palm_crystal.rotation_degrees = Vector3(0.0, 0.0, 45.0)
-	palm_crystal.material_override = _material(Color(0.22, 0.76, 1.0), true)
-	_fist_visual.add_child(palm_crystal)
-
-	for side in [-1.0, 1.0]:
-		var trim := MeshInstance3D.new()
-		var trim_mesh := BoxMesh.new()
-		trim_mesh.size = Vector3(0.012, 0.018, 0.22)
-		trim.mesh = trim_mesh
-		trim.position = Vector3(side * 0.125, 0.15, -0.12)
-		trim.rotation_degrees.x = -12.0
-		trim.material_override = _material(Color(0.75, 0.54, 0.25), true)
-		_fist_visual.add_child(trim)
-
+func _arcane_material(color: Color, emission_energy: float = 1.8, alpha: float = 1.0) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(color.r, color.g, color.b, alpha)
+	material.metallic = 0.16
+	material.roughness = 0.2
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = emission_energy
+	if alpha < 0.999:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return material
 func _spawn_arcane_cast(stage: int, target_index: int) -> void:
 	if not is_instance_valid(camera):
 		return
-	var forward := -camera.global_basis.z
+	var forward := -camera.global_basis.z.normalized()
 	var right := camera.global_basis.x
 	var origin := camera.global_position + forward * 0.58 + right * 0.24 + Vector3(0.0, -0.14, 0.0)
 	var destination := origin + forward * 5.5
@@ -1560,54 +1513,93 @@ func _spawn_arcane_cast(stage: int, target_index: int) -> void:
 			destination = target_node.global_position + Vector3(0.0, 0.82, 0.0)
 
 	var palette := [
-		Color(0.18, 0.68, 1.0),
-		Color(0.58, 0.32, 1.0),
-		Color(0.42, 0.92, 1.0)
+		Color(0.16, 0.76, 1.0),
+		Color(0.63, 0.36, 1.0),
+		Color(0.38, 0.91, 1.0)
 	]
 	var accent: Color = palette[clampi(stage - 1, 0, 2)]
 	var bolt := Node3D.new()
 	bolt.name = "ArcanePulse_%d" % stage
 	add_child(bolt)
 	bolt.global_position = origin
-	bolt.scale = Vector3.ONE * (0.78 if stage < 3 else 1.08)
+	bolt.look_at(destination, Vector3.UP)
+
+	var visual := Node3D.new()
+	visual.name = "ArcanePulseVisual"
+	bolt.add_child(visual)
+	visual.scale = Vector3.ONE * (0.82 if stage < 3 else 1.08)
+
+	# Soft tapered energy tail behind the bright core.
+	var tail := MeshInstance3D.new()
+	var tail_mesh := SphereMesh.new()
+	tail_mesh.radius = 0.075
+	tail_mesh.height = 0.15
+	tail_mesh.radial_segments = 14
+	tail_mesh.rings = 8
+	tail.mesh = tail_mesh
+	tail.position = Vector3(0.0, 0.0, 0.22)
+	tail.scale = Vector3(1.05, 1.05, 3.8 if stage < 3 else 4.5)
+	tail.material_override = _arcane_material(accent, 1.35, 0.34)
+	visual.add_child(tail)
 
 	var core := MeshInstance3D.new()
 	var core_mesh := SphereMesh.new()
-	core_mesh.radius = 0.115 if stage < 3 else 0.15
+	core_mesh.radius = 0.12 if stage < 3 else 0.155
 	core_mesh.height = core_mesh.radius * 2.0
-	core_mesh.radial_segments = 12
-	core_mesh.rings = 8
+	core_mesh.radial_segments = 24
+	core_mesh.rings = 12
 	core.mesh = core_mesh
-	core.material_override = _material(accent, true)
-	bolt.add_child(core)
+	core.material_override = _arcane_material(accent.lightened(0.12), 2.8)
+	visual.add_child(core)
+
+	var inner_crystal := MeshInstance3D.new()
+	var crystal_mesh := PrismMesh.new()
+	crystal_mesh.size = Vector3(0.13, 0.19, 0.13) if stage < 3 else Vector3(0.17, 0.23, 0.17)
+	inner_crystal.mesh = crystal_mesh
+	inner_crystal.rotation_degrees = Vector3(16.0, 26.0, 42.0)
+	inner_crystal.material_override = _arcane_material(Color(0.9, 0.98, 1.0), 2.1)
+	visual.add_child(inner_crystal)
 
 	var halo := MeshInstance3D.new()
 	var halo_mesh := TorusMesh.new()
-	halo_mesh.inner_radius = 0.14
-	halo_mesh.outer_radius = 0.20
-	halo_mesh.rings = 16
-	halo_mesh.ring_segments = 8
+	halo_mesh.inner_radius = 0.15
+	halo_mesh.outer_radius = 0.18
+	halo_mesh.rings = 28
+	halo_mesh.ring_segments = 10
 	halo.mesh = halo_mesh
 	halo.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	halo.material_override = _material(Color(0.72, 0.91, 1.0), true)
-	bolt.add_child(halo)
+	halo.material_override = _arcane_material(Color(0.82, 0.95, 1.0), 1.9)
+	visual.add_child(halo)
 
 	var orbit := MeshInstance3D.new()
 	var orbit_mesh := TorusMesh.new()
-	orbit_mesh.inner_radius = 0.19
-	orbit_mesh.outer_radius = 0.215
-	orbit_mesh.rings = 16
+	orbit_mesh.inner_radius = 0.22
+	orbit_mesh.outer_radius = 0.238
+	orbit_mesh.rings = 24
 	orbit_mesh.ring_segments = 8
 	orbit.mesh = orbit_mesh
-	orbit.rotation_degrees = Vector3(35.0, 55.0, 0.0)
-	orbit.material_override = _material(accent.lightened(0.22), true)
-	bolt.add_child(orbit)
+	orbit.rotation_degrees = Vector3(38.0, 58.0, 18.0)
+	orbit.material_override = _arcane_material(accent.lightened(0.24), 1.75)
+	visual.add_child(orbit)
 
-	var travel_time := 0.19 if stage == 1 else (0.22 if stage == 2 else 0.27)
+	for orbit_index in range(3):
+		var angle := TAU * float(orbit_index) / 3.0
+		var spark := MeshInstance3D.new()
+		var spark_mesh := SphereMesh.new()
+		spark_mesh.radius = 0.026
+		spark_mesh.height = 0.052
+		spark_mesh.radial_segments = 10
+		spark_mesh.rings = 6
+		spark.mesh = spark_mesh
+		spark.position = Vector3(cos(angle) * 0.225, sin(angle) * 0.225, 0.0)
+		spark.material_override = _arcane_material(Color(0.88, 0.96, 1.0), 2.0)
+		visual.add_child(spark)
+
+	var travel_time := 0.22 if stage == 1 else (0.25 if stage == 2 else 0.30)
 	var travel_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	travel_tween.tween_property(bolt, "global_position", destination, travel_time)
-	travel_tween.parallel().tween_property(bolt, "rotation", Vector3(0.0, TAU, TAU * 0.65), travel_time)
-	travel_tween.parallel().tween_property(bolt, "scale", Vector3.ONE * (1.35 if stage == 3 else 1.12), travel_time)
+	travel_tween.parallel().tween_property(visual, "rotation", Vector3(0.0, TAU, TAU * 0.65), travel_time)
+	travel_tween.parallel().tween_property(visual, "scale", Vector3.ONE * (1.22 if stage < 3 else 1.48), travel_time)
 	travel_tween.tween_callback(_spawn_arcane_impact.bind(destination, stage, accent))
 	travel_tween.tween_callback(bolt.queue_free)
 
@@ -1617,54 +1609,98 @@ func _spawn_arcane_impact(world_position: Vector3, stage: int, accent: Color) ->
 	add_child(impact)
 	impact.global_position = world_position
 
+	# Two expanding rune rings give the impact a distinct magical silhouette.
 	var ring := MeshInstance3D.new()
 	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.23
-	ring_mesh.outer_radius = 0.29
-	ring_mesh.rings = 20
-	ring_mesh.ring_segments = 8
+	ring_mesh.inner_radius = 0.22
+	ring_mesh.outer_radius = 0.28
+	ring_mesh.rings = 28
+	ring_mesh.ring_segments = 10
 	ring.mesh = ring_mesh
 	ring.rotation_degrees.x = 90.0
-	var ring_material := _material(Color(accent.r, accent.g, accent.b, 0.88), true)
-	ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var ring_material := _arcane_material(accent, 1.8, 0.96)
 	ring.material_override = ring_material
 	impact.add_child(ring)
 
+	var inner_ring := MeshInstance3D.new()
+	var inner_mesh := TorusMesh.new()
+	inner_mesh.inner_radius = 0.115
+	inner_mesh.outer_radius = 0.145
+	inner_mesh.rings = 24
+	inner_mesh.ring_segments = 8
+	inner_ring.mesh = inner_mesh
+	inner_ring.rotation_degrees = Vector3(90.0, 0.0, 34.0)
+	var inner_material := _arcane_material(Color(0.88, 0.97, 1.0), 2.0, 0.96)
+	inner_ring.material_override = inner_material
+	impact.add_child(inner_ring)
+
+	var shell := MeshInstance3D.new()
+	var shell_mesh := SphereMesh.new()
+	shell_mesh.radius = 0.14
+	shell_mesh.height = 0.28
+	shell_mesh.radial_segments = 16
+	shell_mesh.rings = 8
+	shell.mesh = shell_mesh
+	var shell_material := _arcane_material(accent, 1.0, 0.22)
+	shell.material_override = shell_material
+	impact.add_child(shell)
+
 	var flash := MeshInstance3D.new()
 	var flash_mesh := SphereMesh.new()
-	flash_mesh.radius = 0.13 if stage < 3 else 0.19
+	flash_mesh.radius = 0.15 if stage < 3 else 0.21
 	flash_mesh.height = flash_mesh.radius * 2.0
-	flash_mesh.radial_segments = 10
-	flash_mesh.rings = 6
+	flash_mesh.radial_segments = 16
+	flash_mesh.rings = 10
 	flash.mesh = flash_mesh
-	flash.material_override = _material(Color(0.84, 0.96, 1.0), true)
+	flash.material_override = _arcane_material(Color(0.94, 0.98, 1.0), 3.1)
 	impact.add_child(flash)
 
 	var fade := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	fade.tween_property(ring, "scale", Vector3.ONE * (1.45 if stage < 3 else 1.9), 0.28)
-	fade.parallel().tween_property(ring_material, "albedo_color", Color(accent.r, accent.g, accent.b, 0.0), 0.28)
-	fade.parallel().tween_property(flash, "scale", Vector3.ONE * 0.08, 0.22)
+	fade.tween_property(ring, "scale", Vector3.ONE * (2.15 if stage < 3 else 2.65), 0.38)
+	fade.parallel().tween_property(ring_material, "albedo_color", Color(accent.r, accent.g, accent.b, 0.0), 0.38)
+	fade.parallel().tween_property(inner_ring, "scale", Vector3.ONE * 1.85, 0.34)
+	fade.parallel().tween_property(inner_material, "albedo_color", Color(0.88, 0.97, 1.0, 0.0), 0.34)
+	fade.parallel().tween_property(shell, "scale", Vector3.ONE * 4.0, 0.32)
+	fade.parallel().tween_property(shell_material, "albedo_color", Color(accent.r, accent.g, accent.b, 0.0), 0.32)
+	fade.parallel().tween_property(flash, "scale", Vector3.ONE * 0.035, 0.20)
 	fade.tween_callback(impact.queue_free)
 
-	# A few short-lived motes make the pulse readable without expensive GPU particles.
-	for mote_index in range(5 if stage < 3 else 7):
-		var angle := TAU * float(mote_index) / float(5 if stage < 3 else 7)
+	# Small crystal motes fan outward; the count stays modest for mobile GPUs.
+	var shard_count := 4 if stage < 3 else 6
+	for shard_index in range(shard_count):
+		var angle := TAU * float(shard_index) / float(shard_count)
+		var shard := MeshInstance3D.new()
+		var shard_mesh := PrismMesh.new()
+		shard_mesh.size = Vector3(0.07, 0.13, 0.06)
+		shard.mesh = shard_mesh
+		shard.position = Vector3(cos(angle) * 0.20, sin(angle) * 0.20, 0.0)
+		shard.rotation = Vector3(0.0, 0.0, angle)
+		shard.material_override = _arcane_material(accent.lightened(0.28), 1.7)
+		impact.add_child(shard)
+		var shard_end := Vector3(cos(angle) * 0.58, sin(angle) * 0.58, 0.0)
+		var shard_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		shard_tween.tween_property(shard, "position", shard_end, 0.30)
+		shard_tween.parallel().tween_property(shard, "scale", Vector3.ZERO, 0.30)
+		shard_tween.tween_callback(shard.queue_free)
+
+	var mote_count := 6 if stage < 3 else 8
+	for mote_index in range(mote_count):
+		var angle := TAU * float(mote_index) / float(mote_count)
 		var mote := MeshInstance3D.new()
 		var mote_mesh := SphereMesh.new()
-		mote_mesh.radius = 0.035
-		mote_mesh.height = 0.07
+		mote_mesh.radius = 0.022
+		mote_mesh.height = 0.044
 		mote_mesh.radial_segments = 8
 		mote_mesh.rings = 4
 		mote.mesh = mote_mesh
-		mote.material_override = _material(accent.lightened(0.3), true)
-		mote.position = Vector3.ZERO
+		mote.position = Vector3(cos(angle) * 0.08, sin(angle) * 0.08, 0.0)
+		mote.material_override = _arcane_material(accent.lightened(0.36), 2.1)
 		impact.add_child(mote)
-		var end_position := Vector3(cos(angle), 0.25 + float(mote_index % 3) * 0.12, sin(angle)) * (0.45 if stage < 3 else 0.68)
+		var mote_end := Vector3(cos(angle) * 0.48, sin(angle) * 0.48, 0.04 * float(mote_index % 2))
 		var mote_tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		mote_tween.tween_property(mote, "position", end_position, 0.26)
-		mote_tween.parallel().tween_property(mote, "scale", Vector3.ZERO, 0.26)
+		mote_tween.tween_property(mote, "position", mote_end, 0.28)
+		mote_tween.parallel().tween_property(mote, "scale", Vector3.ZERO, 0.28)
 		mote_tween.tween_callback(mote.queue_free)
-
 func _update_combat_timers(delta: float) -> void:
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	combo_window_timer = maxf(0.0, combo_window_timer - delta)
