@@ -223,13 +223,18 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os
+          import hashlib, json, os
           from pathlib import Path
           source_commit = os.environ["GITHUB_SHA"]
+          content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
+          content_bytes = content_path.read_bytes()
           manifest = {
               "version": source_commit,
               "commit": source_commit,
               "url": "https://github.com/ziman718ru-png/ECHOES-OF-ETERNITY/releases/download/android-content/ECHOES_CONTENT.pck",
+              "size_bytes": len(content_bytes),
+              "sha256": hashlib.sha256(content_bytes).hexdigest(),
+              "range_download": True,
               "project": "godot_android",
               "built_platforms": ["android", "windows"]
           }
@@ -239,14 +244,17 @@ jobs:
           )
           PY
           python3 - <<'PY'
-          import json, os
+          import hashlib, json, os
           from pathlib import Path
           manifest = json.loads(Path("build-output/content_manifest.json").read_text(encoding="utf-8"))
+          content_path = Path("godot_android/build/ECHOES_CONTENT.pck")
           assert manifest["version"] == os.environ["GITHUB_SHA"], "Content manifest is not pinned to this build commit"
           assert manifest["commit"] == os.environ["GITHUB_SHA"], "Content commit mismatch"
-          assert Path("godot_android/build/ECHOES_CONTENT.pck").is_file(), "Shared content pack is missing"
+          assert content_path.is_file(), "Shared content pack is missing"
+          assert manifest["size_bytes"] == content_path.stat().st_size, "Content size mismatch"
+          assert manifest["sha256"] == hashlib.sha256(content_path.read_bytes()).hexdigest(), "Content SHA-256 mismatch"
           assert Path("build-output/ECHOES_OF_ETERNITY.apk").is_file(), "APK is missing"
-          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"])
+          print("ANDROID_CONTENT_COMMIT_MATCH_OK", manifest["commit"], manifest["size_bytes"], manifest["sha256"])
           PY
           cat > build-output/BUILD_INFO.txt <<EOF
           Source commit: $GITHUB_SHA
