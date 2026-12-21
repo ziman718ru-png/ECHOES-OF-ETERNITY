@@ -66,6 +66,7 @@ func _ready() -> void:
 		return
 
 	if "--smoke-world" in OS.get_cmdline_user_args():
+		var failures: PackedStringArray = []
 		var world_packed := load("res://Scenes/World.tscn") as PackedScene
 		if world_packed == null:
 			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: world scene did not load")
@@ -77,46 +78,46 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		add_child(world_instance)
-		var world_valid := bool(world_instance.get_meta("world_ready", false))
-		world_valid = world_valid and float(world_instance.get_meta("world_size_m", 0.0)) == 100.0
-		world_valid = world_valid and float(world_instance.get_meta("creek_patch_size_m", 0.0)) == 9.0
-		world_valid = world_valid and absf(float(world_instance.get_meta("creek_center_distance_m", 0.0)) - 10.0) < 0.01
-		world_valid = world_valid and world_instance.find_child("CreekWater", true, false) != null
-		world_valid = world_valid and world_instance.find_child("VillageHouse", true, false) != null
-		world_valid = world_valid and world_instance.find_child("House_NearLOD", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseInterior", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseDoorPivot", true, false) != null
-		world_valid = world_valid and world_instance.find_child("DoorMovingCollider", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Bed_Single", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Bookshelf", true, false) != null
-		world_valid = world_valid and world_instance.find_child("DownloadedMedievalHouseInterior", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseInteriorMeshCollider", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseInteriorTableHitbox", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseInteriorLeftWallHitbox", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseHitbox_LeftWall", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseHitbox_FrontLeft", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Tree_DetailedModel", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Villager", true, false) != null
-		world_valid = world_valid and world_instance.find_child("VillagerAnimation", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Quaternius_Animated_Resident", true, false) != null
-		world_valid = world_valid and bool(world_instance.get_meta("house_entry_same_world", false))
-		world_valid = world_valid and bool(world_instance.get_meta("house_assets_from_internet", false))
-		world_valid = world_valid and bool(world_instance.get_meta("house_interior_model_from_internet", false))
-		world_valid = world_valid and bool(world_instance.get_meta("house_interior_collision_ready", false))
-		world_valid = world_valid and bool(world_instance.get_meta("house_collision_ready", false))
-		world_valid = world_valid and bool(world_instance.get_meta("villager_forward_facing", false))
-		world_valid = world_valid and bool(world_instance.get_meta("villager_model_from_internet", false))
-		world_valid = world_valid and bool(world_instance.get_meta("villager_walk_animation_loaded", false))
-		world_valid = world_valid and int(world_instance.get_meta("house_lod_levels", 0)) == 1
-		world_valid = world_valid and int(world_instance.get_meta("tree_far_lod_count", 0)) >= 20
-		world_valid = world_valid and bool(world_instance.get_meta("house_entry_ready", false))
-		world_valid = world_valid and bool(world_instance.get_meta("villager_walk_ready", false))
-		world_valid = world_valid and bool(world_instance.get_meta("tree_models_keep_textures", false))
-		if world_valid:
+
+		if not bool(world_instance.get_meta("world_ready", false)): failures.append("world_ready")
+		if float(world_instance.get_meta("world_size_m", 0.0)) != 100.0: failures.append("world_size")
+		if float(world_instance.get_meta("creek_patch_size_m", 0.0)) != 9.0: failures.append("creek_patch_size")
+		if absf(float(world_instance.get_meta("creek_center_distance_m", 0.0)) - 10.0) >= 0.01: failures.append("creek_center_distance")
+		for node_name in [
+			"CreekWater", "VillageHouse", "House_NearLOD", "HouseInterior",
+			"HouseDoorPivot", "DoorMovingCollider", "Bed_Single", "Bookshelf",
+			"DownloadedMedievalHouseInterior", "HouseInteriorFloorHitbox",
+			"HouseInteriorTableHitbox", "HouseInteriorLeftWallHitbox",
+			"HouseHitbox_LeftWall", "HouseHitbox_FrontLeft",
+			"HouseHitbox_FrontEntryLeft", "HouseHitbox_FrontEntryRight",
+			"HouseHitbox_DoorUpperPanel", "Tree_DetailedModel",
+			"Villager", "VillagerAnimation", "Grab3D_High_Detail_Elf_Toymaker"
+		]:
+			if world_instance.find_child(node_name, true, false) == null:
+				failures.append("missing:" + node_name)
+
+		# Imported decorative meshes must not create invisible passage blockers.
+		if world_instance.find_child("HouseInteriorMeshCollider", true, false) != null:
+			failures.append("unexpected:HouseInteriorMeshCollider")
+
+		for meta_name in [
+			"house_entry_same_world", "house_assets_from_internet",
+			"house_interior_model_from_internet", "house_interior_collision_ready",
+			"house_collision_ready", "villager_forward_facing",
+			"villager_model_from_internet", "villager_walk_animation_loaded",
+			"villager_run_animation_loaded", "villager_model_high_detail",
+			"house_entry_ready", "villager_walk_ready", "tree_models_keep_textures"
+		]:
+			if not bool(world_instance.get_meta(meta_name, false)):
+				failures.append("meta:" + meta_name)
+
+		if int(world_instance.get_meta("house_lod_levels", 0)) != 1: failures.append("house_lod")
+		if int(world_instance.get_meta("tree_far_lod_count", 0)) < 20: failures.append("tree_far_lod_count")
+		if failures.is_empty():
 			print("KINGDOMS_WORLD_SMOKE_TEST_OK")
 			get_tree().quit(0)
 		else:
-			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: world validation returned false")
+			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: " + ", ".join(failures))
 			get_tree().quit(1)
 		return
 
