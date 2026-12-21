@@ -9,6 +9,7 @@ Sources:
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,104 @@ def install_trees_and_grass_models() -> None:
     print("Installed verified Quaternius stylized trees and foliage.")
 
 
+def _git_blob_sha1(data: bytes) -> str:
+    header = f"blob {len(data)}\\0".encode("ascii")
+    return hashlib.sha1(header + data).hexdigest()
+
+
+def install_quaternius_interior_and_villager() -> None:
+    # Original CC0 source files fetched from a fixed public Git commit.
+    source_root = (
+        "https://raw.githubusercontent.com/psqd12137-sudo/dream-channel/"
+        "3d1f3c91810ac6b73146971d7d6297b12c8f3244/"
+    )
+    assets = [
+        ("godot/assets/quaternius/ultimate_house_interior/Bed_Single.fbx", "Assets/HouseInterior/Bed_Single.fbx", "e58cd1aa51ca7cccd08408124a7c295ea929992b"),
+        ("godot/assets/quaternius/ultimate_house_interior/Bookshelf.fbx", "Assets/HouseInterior/Bookshelf.fbx", "e3ac252d47266cf588fe579e2e14fefa8f7040d8"),
+        ("godot/assets/quaternius/ultimate_house_interior/Chair_2.fbx", "Assets/HouseInterior/Chair_2.fbx", "30aa629e634323e9d71bb1f3b42af624b2e8b10d"),
+        ("godot/assets/quaternius/ultimate_house_interior/Couch_Medium1.fbx", "Assets/HouseInterior/Couch_Medium1.fbx", "e7185bdb3463dbb628273ce4992f76d9d61abdb5"),
+        ("godot/assets/quaternius/ultimate_house_interior/Door_3.fbx", "Assets/HouseInterior/Door_3.fbx", "5b8d965839d4f545cf69802b9ac133d1025cf4be"),
+        ("godot/assets/quaternius/ultimate_house_interior/Fireplace.fbx", "Assets/HouseInterior/Fireplace.fbx", "c1e8fff1695e381b03792903f945b081623af8e3"),
+        ("godot/assets/quaternius/ultimate_house_interior/Houseplant_3.fbx", "Assets/HouseInterior/Houseplant_3.fbx", "c94ad6cdec4ae761a8dd75cebae2481dbf3010d6"),
+        ("godot/assets/quaternius/ultimate_house_interior/Kitchen_Fridge.fbx", "Assets/HouseInterior/Kitchen_Fridge.fbx", "72066881770fd29148f71c28227acd1c0d1f47a8"),
+        ("godot/assets/quaternius/ultimate_house_interior/Kitchen_Oven.fbx", "Assets/HouseInterior/Kitchen_Oven.fbx", "5010dc694875eba14c4c5ff1a5e5d38d02ede83a"),
+        ("godot/assets/quaternius/ultimate_house_interior/Light_Chandelier.fbx", "Assets/HouseInterior/Light_Chandelier.fbx", "f62ccdd7898f94dd2e72116953ee4b6253ba5b58"),
+        ("godot/assets/quaternius/ultimate_house_interior/Table_RoundLarge.fbx", "Assets/HouseInterior/Table_RoundLarge.fbx", "05ed8404cd60404a97a77f6fe7fdaf11784fde79"),
+        ("godot/assets/quaternius/ultimate_house_interior/Window_Round1.fbx", "Assets/HouseInterior/Window_Round1.fbx", "d422bacfaf88e1433d2e72e17f4eb3971774c819"),
+        ("godot/assets/quaternius/ultimate_house_interior/LICENSE.txt", "Assets/HouseInterior/LICENSE.txt", "8c970d5802e15f7c3f9499181d6aea0caaf5a090"),
+        ("godot/assets/quaternius/ultimate_house_interior/SOURCE.md", "Assets/HouseInterior/SOURCE.md", "4e525fd530e68a42d790decbaa6a4e659789690b"),
+        ("godot/assets/quaternius/animated_characters/Casual_Female.gltf", "Assets/Villagers/Casual_Female.gltf", "35a7e160d582c02b78347b1c30848f479772885d"),
+        ("godot/assets/quaternius/animated_characters/LICENSE.txt", "Assets/Villagers/LICENSE.txt", "e887a1e9070e51f69c3fd45200162f2704c08909"),
+        ("godot/assets/quaternius/animated_characters/SOURCE.md", "Assets/Villagers/SOURCE.md", "5bc718bb0f47177eb8c1a0e9b60a93ea927023e4"),
+    ]
+
+    for source_path, destination_path, expected_git_sha in assets:
+        destination = ROOT / destination_path
+        if destination.is_file():
+            existing = destination.read_bytes()
+            if _git_blob_sha1(existing) == expected_git_sha:
+                continue
+        request = urllib.request.Request(
+            source_root + source_path,
+            headers={"User-Agent": USER_AGENT},
+        )
+        with urllib.request.urlopen(request, timeout=180) as response:
+            data = response.read()
+        actual_git_sha = _git_blob_sha1(data)
+        if actual_git_sha != expected_git_sha:
+            raise RuntimeError(
+                f"Quaternius asset verification failed for {source_path}: "
+                f"expected Git blob {expected_git_sha}, got {actual_git_sha}"
+            )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        print(f"Installed verified Quaternius CC0 asset: {destination_path} ({len(data)} bytes)")
+
+    if (ROOT / "Assets/Villagers/Casual_Female.gltf").stat().st_size < 500_000:
+        raise RuntimeError("The Quaternius animated villager GLTF is unexpectedly small.")
+
+
+def install_interior_pbr_textures() -> None:
+    # AmbientCG textures are CC0 and are installed as real PBR maps, not generated colors.
+    packs = [
+        ("WoodFloor001", "wood"),
+        ("Plaster007", "wall"),
+    ]
+    output_root = ROOT / "Assets" / "HouseInterior"
+    output_root.mkdir(parents=True, exist_ok=True)
+    for asset_id, prefix in packs:
+        archive_name = f"{asset_id}_1K-JPG.zip"
+        request = urllib.request.Request(
+            f"https://ambientcg.com/get?file={archive_name}",
+            headers={"User-Agent": USER_AGENT},
+        )
+        with urllib.request.urlopen(request, timeout=180) as response:
+            archive_data = response.read()
+        with zipfile.ZipFile(BytesIO(archive_data)) as archive:
+            members = archive.namelist()
+            map_types = {
+                "Color": "color",
+                "NormalGL": "normal",
+                "Roughness": "roughness",
+                "AmbientOcclusion": "ao",
+            }
+            installed = set()
+            for member in members:
+                leaf = Path(member).name
+                for suffix, map_name in map_types.items():
+                    if leaf == f"{asset_id}_1K-JPG_{suffix}.jpg":
+                        data = archive.read(member)
+                        if len(data) < 1000 or data[:3] != b"\\xff\\xd8\\xff":
+                            raise RuntimeError(f"Invalid ambientCG JPG map: {member}")
+                        (output_root / f"interior_{prefix}_{map_name}.jpg").write_bytes(data)
+                        installed.add(map_name)
+            if not {"color", "normal", "roughness"}.issubset(installed):
+                raise RuntimeError(
+                    f"AmbientCG {asset_id} did not provide the required color/normal/roughness maps: {sorted(installed)}"
+                )
+        print(f"Installed ambientCG CC0 interior PBR maps: {asset_id} ({', '.join(sorted(installed))})")
+
+
 def write_credits() -> None:
     WORLD.mkdir(parents=True, exist_ok=True)
     credits = WORLD / "CREDITS.txt"
@@ -143,6 +242,8 @@ def main() -> None:
     install_trees_and_grass_models()
     install_ambientcg_textures()
     install_house()
+    install_quaternius_interior_and_villager()
+    install_interior_pbr_textures()
     write_credits()
     print("KINGDOMS_WORLD_ASSETS_OK")
 
