@@ -488,6 +488,22 @@ func _build_house_door() -> void:
     door_model.scale = Vector3(0.62, 1.05, 1.0)
     _house_door_pivot.add_child(door_model)
 
+    # The source house mesh has a very wide entrance. Add matching timber
+    # infill panels to its sides so the opening is sized for one normal door.
+    var side_panel_material := StandardMaterial3D.new()
+    side_panel_material.albedo_color = Color(0.29, 0.19, 0.12)
+    side_panel_material.roughness = 0.92
+    for side in [-1, 1]:
+        var side_panel := MeshInstance3D.new()
+        side_panel.name = "SingleDoorSidePanel_%s" % ("Left" if side < 0 else "Right")
+        var panel_mesh := BoxMesh.new()
+        panel_mesh.size = Vector3(2.034, 3.10, 0.12)
+        side_panel.mesh = panel_mesh
+        side_panel.position = Vector3(float(side) * 1.667, 1.55, -5.962)
+        side_panel.material_override = side_panel_material
+        side_panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        door_root.add_child(side_panel)
+
     var door_body := AnimatableBody3D.new()
     door_body.name = "DoorMovingCollider"
     door_body.position = Vector3(0.675, 1.073, 0.0)
