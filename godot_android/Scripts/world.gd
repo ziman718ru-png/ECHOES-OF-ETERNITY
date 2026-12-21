@@ -453,6 +453,15 @@ func _get_far_house_material() -> StandardMaterial3D:
     _far_house_material.cull_mode = BaseMaterial3D.CULL_DISABLED
     return _far_house_material
 
+func _set_mesh_visibility_range(root: Node, range_begin: float, range_end: float) -> void:
+    var mesh_nodes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(root, mesh_nodes)
+    for mesh_instance in mesh_nodes:
+        mesh_instance.visibility_range_begin = range_begin
+        mesh_instance.visibility_range_end = range_end
+        mesh_instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+
 func _build_forest() -> void:
     var tree_scenes: Array[PackedScene] = []
     for path in TREE_PATHS:
