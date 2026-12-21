@@ -9,6 +9,7 @@ Sources:
 from __future__ import annotations
 
 import hashlib
+import json
 from io import BytesIO
 import shutil
 import subprocess
@@ -24,6 +25,8 @@ CACHE = Path.home() / ".cache" / "kingdoms-world"
 AMBIENT_URL = "https://ambientcg.com/get?file=Grass001_1K-JPG.zip"
 AMBIENT_SHA256 = "902f447a64171c8099589642d5bf2d1d6e52c40e94d957eb78eae722084b0cfb"
 HOUSE_SHA256 = "39b9d7d4c85e170f64d066a3f762ab88689a614c270e95c52927908fb52fa36a"
+ELF_TOYMAKER_URL = "https://grab3d.com/dl/elf-toymaker-rigged/elf-toymaker-rigged.glb"
+ELF_TOYMAKER_SHA256 = "688728d61e9a63577b802d6723cb6c3dc6ed754bc5a6fa21a3a50b9620e20f32"
 USER_AGENT = "KINGDOMS-World-Assets/1.0 (CC0 asset integration)"
 
 
@@ -126,7 +129,7 @@ def _git_blob_sha1(data: bytes) -> str:
     return hashlib.sha1(header + data).hexdigest()
 
 
-def install_quaternius_interior_and_villager() -> None:
+def install_quaternius_interior_assets() -> None:
     # Original CC0 source files fetched from a fixed public Git commit.
     source_root = (
         "https://raw.githubusercontent.com/psqd12137-sudo/dream-channel/"
@@ -147,9 +150,6 @@ def install_quaternius_interior_and_villager() -> None:
         ("godot/assets/quaternius/ultimate_house_interior/Window_Round1.fbx", "Assets/HouseInterior/Window_Round1.fbx", "d422bacfaf88e1433d2e72e17f4eb3971774c819"),
         ("godot/assets/quaternius/ultimate_house_interior/LICENSE.txt", "Assets/HouseInterior/LICENSE.txt", "8c970d5802e15f7c3f9499181d6aea0caaf5a090"),
         ("godot/assets/quaternius/ultimate_house_interior/SOURCE.md", "Assets/HouseInterior/SOURCE.md", "4e525fd530e68a42d790decbaa6a4e659789690b"),
-        ("godot/assets/quaternius/animated_characters/Casual_Female.gltf", "Assets/Villagers/Casual_Female.gltf", "35a7e160d582c02b78347b1c30848f479772885d"),
-        ("godot/assets/quaternius/animated_characters/LICENSE.txt", "Assets/Villagers/LICENSE.txt", "e887a1e9070e51f69c3fd45200162f2704c08909"),
-        ("godot/assets/quaternius/animated_characters/SOURCE.md", "Assets/Villagers/SOURCE.md", "5bc718bb0f47177eb8c1a0e9b60a93ea927023e4"),
     ]
 
     for source_path, destination_path, expected_git_sha in assets:
@@ -174,8 +174,35 @@ def install_quaternius_interior_and_villager() -> None:
         destination.write_bytes(data)
         print(f"Installed verified Quaternius CC0 asset: {destination_path} ({len(data)} bytes)")
 
-    if (ROOT / "Assets/Villagers/Casual_Female.gltf").stat().st_size < 500_000:
-        raise RuntimeError("The Quaternius animated villager GLTF is unexpectedly small.")
+def install_grab3d_elf_toymaker() -> None:
+    # High-detail CC0 character from Grab3D. The rigged GLB has embedded PBR
+    # maps and walk/run clips; its SHA-256 is pinned for reproducible builds.
+    destination = ROOT / "Assets" / "Villagers" / "Elf_Toymaker_Rigged.glb"
+    fetch(ELF_TOYMAKER_URL, destination, ELF_TOYMAKER_SHA256)
+
+    data = destination.read_bytes()
+    if len(data) < 10_000_000 or data[:4] != b"glTF":
+        raise RuntimeError("The Grab3D resident is not a valid high-detail GLB.")
+    declared_size = int.from_bytes(data[8:12], "little")
+    json_size = int.from_bytes(data[12:16], "little")
+    if declared_size != len(data) or 20 + json_size > len(data):
+        raise RuntimeError("The Grab3D resident GLB is truncated or malformed.")
+
+    gltf = json.loads(data[20:20 + json_size].decode("utf-8").rstrip("\\x00 \\t\\r\\n"))
+    animation_names = {
+        str(animation.get("name", "")).lower()
+        for animation in gltf.get("animations", [])
+    }
+    if not {"walk", "run"}.issubset(animation_names):
+        raise RuntimeError(
+            f"The Grab3D resident is missing walk/run clips: {sorted(animation_names)}"
+        )
+    if not gltf.get("skins") or not gltf.get("images") or not gltf.get("materials"):
+        raise RuntimeError("The Grab3D resident is missing its rig or embedded PBR textures.")
+    print(
+        f"Verified high-detail Grab3D CC0 resident ({len(data)} bytes, "
+        f"SHA-256 OK, animations: {', '.join(sorted(animation_names))})."
+    )
 
 
 def install_mint_medieval_interior() -> None:
@@ -282,9 +309,9 @@ def write_credits() -> None:
         "Furniture and working door: Quaternius Ultimate House Interior Pack.\n"
         "License: CC0 1.0 Universal.\n"
         "Source: https://quaternius.com/packs/ultimatehomeinterior.html\n\n"
-        "Resident with Idle/Walk animations: Quaternius Ultimate Animated Character Pack.\n"
+        "Resident: high-detail Elf Toymaker, rigged GLB with PBR textures and walk/run animations.\n"
         "License: CC0 1.0 Universal.\n"
-        "Source: https://quaternius.com/packs/ultimatedanimatedcharacter.html\n\n"
+        "Source: https://grab3d.com/models/characters/elf-toymaker/\n\n"
         "Complete furnished room scene: Mint Medieval Tavern Interior (mesh and embedded textures).\n"
         "License: CC0 1.0 Universal.\n"
         "Source: https://mint.gg/free-3d-models/medieval-tavern-interior\n\n"
@@ -299,7 +326,8 @@ def main() -> None:
     install_trees_and_grass_models()
     install_ambientcg_textures()
     install_house()
-    install_quaternius_interior_and_villager()
+    install_quaternius_interior_assets()
+    install_grab3d_elf_toymaker()
     install_mint_medieval_interior()
     # The complete downloaded GLB already contains its own room textures.
     # Avoid a redundant ambientCG network request: it timed out in Windows CI
