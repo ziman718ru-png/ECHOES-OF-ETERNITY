@@ -84,11 +84,17 @@ func _ready() -> void:
 		world_valid = world_valid and world_instance.find_child("CreekWater", true, false) != null
 		world_valid = world_valid and world_instance.find_child("VillageHouse", true, false) != null
 		world_valid = world_valid and world_instance.find_child("House_NearLOD", true, false) != null
-		world_valid = world_valid and world_instance.find_child("House_FarLOD", true, false) != null
-		world_valid = world_valid and world_instance.find_child("HouseHitbox", true, false) != null
-		world_valid = world_valid and world_instance.find_child("Tree_FarLOD", true, false) != null
-		world_valid = world_valid and int(world_instance.get_meta("house_lod_levels", 0)) == 2
+		world_valid = world_valid and world_instance.find_child("HouseInterior", true, false) != null
+		world_valid = world_valid and world_instance.find_child("HouseHitbox_LeftWall", true, false) != null
+		world_valid = world_valid and world_instance.find_child("HouseHitbox_FrontLeft", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Tree_DetailedModel", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Villager", true, false) != null
+		world_valid = world_valid and world_instance.find_child("VillagerAnimation", true, false) != null
+		world_valid = world_valid and int(world_instance.get_meta("house_lod_levels", 0)) == 1
 		world_valid = world_valid and int(world_instance.get_meta("tree_far_lod_count", 0)) >= 20
+		world_valid = world_valid and bool(world_instance.get_meta("house_entry_ready", false))
+		world_valid = world_valid and bool(world_instance.get_meta("villager_walk_ready", false))
+		world_valid = world_valid and bool(world_instance.get_meta("tree_models_keep_textures", false))
 		if world_valid:
 			print("KINGDOMS_WORLD_SMOKE_TEST_OK")
 			get_tree().quit(0)
