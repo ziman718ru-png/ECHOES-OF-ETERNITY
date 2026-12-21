@@ -411,7 +411,7 @@ func _build_house() -> bool:
         return false
     near_model.name = "House_NearLOD"
     _house_instance.add_child(near_model)
-    _set_mesh_visibility_range(near_model, 0.0, HOUSE_LOD_NEAR_END)
+    _set_mesh_visibility_range(near_model, 0.0, 0.0)
 
     var near_meshes: Array[MeshInstance3D] = []
     _collect_mesh_instances(near_model, near_meshes)
