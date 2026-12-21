@@ -429,6 +429,14 @@ func _build_house() -> bool:
     for mesh_instance in exterior_meshes:
         _house_shadow_meshes.append(mesh_instance)
         mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        # Diagnostic: report the true imported bounds relative to VillageHouse.
+        var relative_transform := _house_instance.global_transform.affine_inverse() * mesh_instance.global_transform
+        var house_local_bounds: AABB = relative_transform * mesh_instance.get_aabb()
+        print("KINGDOMS_HOUSE_AABB ", mesh_instance.name,
+            " pos=", house_local_bounds.position,
+            " size=", house_local_bounds.size,
+            " end=", house_local_bounds.end)
+    print("KINGDOMS_HOUSE_ROOT_TRANSFORM ", _house_instance.transform)
 
     # Inverse-scale the collider root so that the measurements below are metres.
     # This keeps each wall collider aligned with the scaled Quaternius exterior.
