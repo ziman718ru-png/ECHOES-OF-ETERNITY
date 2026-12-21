@@ -28,6 +28,7 @@ const GRAVITY := 22.0
 const DISTANCE_LOD_STEP := 100.0
 const TEXTURE_DETAIL_LOSS_PER_STEP := 0.35
 const GEOMETRY_DETAIL_LOSS_PER_STEP := 0.20
+const HOUSE_INTERIOR_ORIGIN := Vector3(210.0, 0.0, 210.0)
 
 var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
@@ -46,6 +47,20 @@ var _creek_ready := false
 var _house_ready := false
 var _tree_count := 0
 var _grass_count := 0
+var _house_interior: Node3D
+var _inside_house := false
+var _interact_prompt: Label
+var _interact_button: Button
+var _villager: Node3D
+var _villager_animation: AnimationPlayer
+var _villager_targets: Array[Vector3] = []
+var _villager_target_index := 0
+var _villager_wait := 4.0
+var _tree_shadow_meshes: Array[MeshInstance3D] = []
+var _house_shadow_meshes: Array[MeshInstance3D] = []
+var _shadow_refresh_timer := 0.0
+var _pause_layer: CanvasLayer
+var _is_paused := false
 
 
 func _ready() -> void:
@@ -57,22 +72,37 @@ func _ready() -> void:
     _terrain_ready = _build_ground()
     _creek_ready = _build_creek()
     _house_ready = _build_house()
+    var interior_ready := _build_house_interior()
     _build_forest()
     _build_grass()
     _create_player()
+    var villager_ready := _create_villager()
     _create_hud()
 
-    var world_ready := _terrain_ready and _creek_ready and _house_ready and _tree_count >= 20 and _grass_count >= 300
+    var world_ready := _terrain_ready and _creek_ready and _house_ready and interior_ready and villager_ready and _tree_count >= 20 and _grass_count >= 300
     set_meta("world_ready", world_ready)
     set_meta("world_size_m", WORLD_SIZE)
     set_meta("creek_patch_size_m", CREEK_PATCH_SIZE)
     set_meta("creek_center_distance_m", CREEK_CENTER.length())
-    set_meta("house_lod_levels", 2)
+    set_meta("house_lod_levels", 1)
+    set_meta("house_entry_ready", interior_ready)
+    set_meta("villager_walk_ready", villager_ready)
+    set_meta("tree_models_keep_textures", true)
+    set_meta("pause_menu_controls_ready", true)
     set_meta("tree_far_lod_count", _tree_count)
     set_meta("tree_near_lod_end_m", TREE_NEAR_LOD_END)
     set_meta("tree_far_lod_end_m", TREE_FAR_LOD_END)
     if not world_ready:
         push_error("KINGDOMS world construction did not pass its asset checks.")
+
+
+func _process(delta: float) -> void:
+    _update_interaction_prompt()
+    _update_villager(delta)
+    _shadow_refresh_timer += delta
+    if _shadow_refresh_timer >= 0.65:
+        _shadow_refresh_timer = 0.0
+        _update_distance_shadows()
 
 
 func _physics_process(delta: float) -> void:
@@ -92,23 +122,42 @@ func _physics_process(delta: float) -> void:
         _player.velocity.y = -0.08
     _player.move_and_slide()
 
-    _player.global_position.x = clampf(_player.global_position.x, -WORLD_HALF + 1.0, WORLD_HALF - 1.0)
-    _player.global_position.z = clampf(_player.global_position.z, -WORLD_HALF + 1.0, WORLD_HALF - 1.0)
+    if not _inside_house:
+        _player.global_position.x = clampf(_player.global_position.x, -WORLD_HALF + 1.0, WORLD_HALF - 1.0)
+        _player.global_position.z = clampf(_player.global_position.z, -WORLD_HALF + 1.0, WORLD_HALF - 1.0)
 
 
 func _input(event: InputEvent) -> void:
+    if _is_paused:
+        if event is InputEventKey and event.pressed and not event.echo:
+            var paused_key := event as InputEventKey
+            if paused_key.keycode == KEY_ESCAPE:
+                _toggle_pause()
+                get_viewport().set_input_as_handled()
+        return
+
     if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
         _apply_camera_look(event.relative, LOOK_SENSITIVITY)
         return
 
     if event is InputEventKey and event.pressed and not event.echo:
         var key_event := event as InputEventKey
-        if key_event.keycode == KEY_ESCAPE and not OS.has_feature("mobile"):
+        if key_event.keycode == KEY_ESCAPE:
+            _toggle_pause()
+            get_viewport().set_input_as_handled()
+            return
+        elif key_event.keycode == KEY_ALT and not OS.has_feature("mobile"):
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
             get_viewport().set_input_as_handled()
+            return
+        elif key_event.keycode == KEY_E:
+            _try_house_interaction()
+            get_viewport().set_input_as_handled()
+            return
         elif key_event.keycode == KEY_F10:
             _return_to_menu()
             get_viewport().set_input_as_handled()
+            return
 
     if event is InputEventScreenTouch:
         var touch := event as InputEventScreenTouch
@@ -140,6 +189,7 @@ func _register_controls() -> void:
     _register_key_action("move_back", KEY_S)
     _register_key_action("move_left", KEY_A)
     _register_key_action("move_right", KEY_D)
+    _register_key_action("interact", KEY_E)
 
 
 func _register_key_action(action_name: String, physical_code: int) -> void:
@@ -363,28 +413,230 @@ func _build_house() -> bool:
     _house_instance.add_child(near_model)
     _set_mesh_visibility_range(near_model, 0.0, HOUSE_LOD_NEAR_END)
 
-    var far_model := MeshInstance3D.new()
-    far_model.name = "House_FarLOD"
-    far_model.mesh = _get_far_house_mesh()
-    far_model.material_override = _get_far_house_material()
-    far_model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    far_model.visibility_range_begin = HOUSE_LOD_NEAR_END
-    far_model.visibility_range_end = HOUSE_LOD_FAR_END
-    far_model.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-    _house_instance.add_child(far_model)
+    var near_meshes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(near_model, near_meshes)
+    for mesh_instance in near_meshes:
+        _house_shadow_meshes.append(mesh_instance)
+        mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+    # Individual wall colliders leave the front doorway open and follow the same
+    # local transform/scale as the imported Quaternius house model.
+    _add_house_collision("HouseHitbox_LeftWall", Vector3(-1.04, 1.48, 0.0), Vector3(0.16, 2.96, 3.08))
+    _add_house_collision("HouseHitbox_RightWall", Vector3(1.04, 1.48, 0.0), Vector3(0.16, 2.96, 3.08))
+    _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 1.48, 1.52), Vector3(2.08, 2.96, 0.16))
+    _add_house_collision("HouseHitbox_FrontLeft", Vector3(-0.74, 1.48, -1.52), Vector3(0.60, 2.96, 0.16))
+    _add_house_collision("HouseHitbox_FrontRight", Vector3(0.74, 1.48, -1.52), Vector3(0.60, 2.96, 0.16))
+    _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 2.73, -1.52), Vector3(0.88, 0.46, 0.16))
+    _add_house_collision("HouseHitbox_Roof", Vector3(0.0, 3.00, 0.0), Vector3(2.12, 0.16, 3.16))
+    return true
+
+
+func _add_house_collision(hitbox_name: String, center: Vector3, dimensions: Vector3) -> void:
     var body := StaticBody3D.new()
-    body.name = "HouseHitbox"
-    body.position = Vector3(0.0, 1.71, 0.0)
+    body.name = hitbox_name
+    body.position = center
     body.collision_layer = 1
     body.collision_mask = 0
     var collision := CollisionShape3D.new()
     var box := BoxShape3D.new()
-    box.size = Vector3(2.22, 3.42, 3.33)
+    box.size = dimensions
     collision.shape = box
     body.add_child(collision)
     _house_instance.add_child(body)
-    return true
+
+
+func _get_house_texture_material() -> StandardMaterial3D:
+    if not is_instance_valid(_house_instance):
+        return null
+    var near_model := _house_instance.find_child("House_NearLOD", true, false)
+    if near_model == null:
+        return null
+    var mesh_nodes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(near_model, mesh_nodes)
+    for mesh_instance in mesh_nodes:
+        if mesh_instance.mesh == null:
+            continue
+        for surface_index in range(mesh_instance.mesh.get_surface_count()):
+            var source_material := mesh_instance.get_active_material(surface_index) as BaseMaterial3D
+            if source_material != null and source_material.albedo_texture != null:
+                var material := StandardMaterial3D.new()
+                material.albedo_texture = source_material.albedo_texture
+                material.albedo_color = Color(0.96, 0.90, 0.78, 1.0)
+                material.roughness = 0.86
+                material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+                material.uv1_scale = Vector3(2.6, 2.6, 1.0)
+                return material
+    var fallback := StandardMaterial3D.new()
+    fallback.albedo_color = Color(0.34, 0.20, 0.12)
+    fallback.roughness = 0.9
+    return fallback
+
+
+func _create_room_box(parent: Node3D, node_name: String, center: Vector3, dimensions: Vector3, material: Material, solid: bool = true) -> void:
+    var visual := MeshInstance3D.new()
+    visual.name = node_name
+    var box_mesh := BoxMesh.new()
+    box_mesh.size = dimensions
+    visual.mesh = box_mesh
+    visual.position = center
+    visual.material_override = material
+    parent.add_child(visual)
+
+    if solid:
+        var body := StaticBody3D.new()
+        body.name = node_name + "_Collision"
+        body.position = center
+        body.collision_layer = 0
+        body.collision_mask = 0
+        var shape_node := CollisionShape3D.new()
+        var shape := BoxShape3D.new()
+        shape.size = dimensions
+        shape_node.shape = shape
+        body.add_child(shape_node)
+        parent.add_child(body)
+
+
+func _build_house_interior() -> bool:
+    _house_interior = Node3D.new()
+    _house_interior.name = "HouseInterior"
+    _house_interior.position = HOUSE_INTERIOR_ORIGIN
+    _house_interior.visible = false
+    add_child(_house_interior)
+
+    var wood := _get_house_texture_material()
+    var plaster := StandardMaterial3D.new()
+    plaster.albedo_color = Color(0.72, 0.62, 0.45)
+    plaster.roughness = 0.94
+    var dark_wood := StandardMaterial3D.new()
+    dark_wood.albedo_color = Color(0.23, 0.13, 0.075)
+    dark_wood.roughness = 0.88
+    var linen := StandardMaterial3D.new()
+    linen.albedo_color = Color(0.82, 0.79, 0.67)
+    linen.roughness = 1.0
+    var stone := StandardMaterial3D.new()
+    stone.albedo_color = Color(0.28, 0.31, 0.29)
+    stone.roughness = 1.0
+    var glass := StandardMaterial3D.new()
+    glass.albedo_color = Color(0.28, 0.57, 0.66, 0.72)
+    glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    glass.roughness = 0.2
+
+    # A separate, fully walkable interior instance prevents the exterior shell
+    # from clipping the first-person camera. Textures are reused from the
+    # embedded CC0 Quaternius house material, with mipmaps enabled.
+    _create_room_box(_house_interior, "InteriorWoodFloor", Vector3(0.0, -0.12, 0.0), Vector3(6.8, 0.22, 6.8), wood)
+    _create_room_box(_house_interior, "InteriorRearWall", Vector3(0.0, 1.52, 3.34), Vector3(6.8, 3.04, 0.18), plaster)
+    _create_room_box(_house_interior, "InteriorLeftWall", Vector3(-3.34, 1.52, 0.0), Vector3(0.18, 3.04, 6.8), plaster)
+    _create_room_box(_house_interior, "InteriorRightWall", Vector3(3.34, 1.52, 0.0), Vector3(0.18, 3.04, 6.8), plaster)
+    _create_room_box(_house_interior, "InteriorFrontWallLeft", Vector3(-2.20, 1.52, -3.34), Vector3(2.28, 3.04, 0.18), plaster)
+    _create_room_box(_house_interior, "InteriorFrontWallRight", Vector3(2.20, 1.52, -3.34), Vector3(2.28, 3.04, 0.18), plaster)
+
+    # Door frame, timber beams and skirting.
+    _create_room_box(_house_interior, "DoorFrameLeft", Vector3(-0.62, 1.05, -3.23), Vector3(0.16, 2.10, 0.20), dark_wood, false)
+    _create_room_box(_house_interior, "DoorFrameRight", Vector3(0.62, 1.05, -3.23), Vector3(0.16, 2.10, 0.20), dark_wood, false)
+    _create_room_box(_house_interior, "DoorFrameTop", Vector3(0.0, 2.12, -3.23), Vector3(1.40, 0.16, 0.20), dark_wood, false)
+    for beam_index in range(4):
+        _create_room_box(_house_interior, "RoofBeam_%d" % beam_index, Vector3(-2.6 + beam_index * 1.72, 2.94, 0.0), Vector3(0.16, 0.18, 6.3), dark_wood, false)
+    for side in [-1.0, 1.0]:
+        _create_room_box(_house_interior, "WindowGlass_%s" % str(side), Vector3(side * 3.22, 1.82, 0.55), Vector3(0.035, 0.92, 1.30), glass, false)
+        _create_room_box(_house_interior, "WindowSill_%s" % str(side), Vector3(side * 3.17, 1.30, 0.55), Vector3(0.22, 0.12, 1.52), dark_wood, false)
+
+    # Furnished bed, table, chairs, storage shelf and a compact hearth.
+    _create_room_box(_house_interior, "BedFrame", Vector3(2.05, 0.30, 1.55), Vector3(1.65, 0.52, 2.25), dark_wood, true)
+    _create_room_box(_house_interior, "BedMattress", Vector3(2.05, 0.64, 1.55), Vector3(1.52, 0.20, 2.08), linen, false)
+    _create_room_box(_house_interior, "BedPillow", Vector3(2.05, 0.79, 0.72), Vector3(0.72, 0.12, 0.42), linen, false)
+    _create_room_box(_house_interior, "TableTop", Vector3(-1.45, 0.93, 0.78), Vector3(1.65, 0.16, 1.15), wood, true)
+    for x in [-2.12, -0.78]:
+        for z in [0.30, 1.26]:
+            _create_room_box(_house_interior, "TableLeg", Vector3(x, 0.43, z), Vector3(0.13, 0.88, 0.13), dark_wood, false)
+    _create_room_box(_house_interior, "ChairSeat", Vector3(-1.45, 0.49, -0.12), Vector3(0.74, 0.14, 0.72), dark_wood, true)
+    _create_room_box(_house_interior, "ChairBack", Vector3(-1.45, 0.94, 0.22), Vector3(0.74, 0.86, 0.12), wood, false)
+    _create_room_box(_house_interior, "StorageShelf", Vector3(-2.58, 1.03, 2.10), Vector3(0.42, 2.04, 1.25), dark_wood, true)
+    _create_room_box(_house_interior, "FireplaceStone", Vector3(2.38, 0.70, -1.80), Vector3(1.24, 1.40, 0.62), stone, true)
+    _create_room_box(_house_interior, "FireplaceOpening", Vector3(2.38, 0.58, -1.46), Vector3(0.64, 0.78, 0.07), dark_wood, false)
+
+    var hearth_light := OmniLight3D.new()
+    hearth_light.name = "HearthGlow"
+    hearth_light.position = Vector3(2.38, 0.95, -1.15)
+    hearth_light.light_color = Color(1.0, 0.47, 0.18)
+    hearth_light.light_energy = 1.35
+    hearth_light.omni_range = 5.0
+    hearth_light.shadow_enabled = not OS.has_feature("mobile")
+    _house_interior.add_child(hearth_light)
+
+    var ceiling_light := OmniLight3D.new()
+    ceiling_light.name = "WarmCeilingLight"
+    ceiling_light.position = Vector3(0.0, 2.55, 0.0)
+    ceiling_light.light_color = Color(1.0, 0.78, 0.49)
+    ceiling_light.light_energy = 0.85
+    ceiling_light.omni_range = 6.0
+    ceiling_light.shadow_enabled = false
+    _house_interior.add_child(ceiling_light)
+
+    return _house_interior.get_child_count() >= 30
+
+
+func _set_interior_collision_enabled(enabled: bool) -> void:
+    if not is_instance_valid(_house_interior):
+        return
+    var bodies: Array[StaticBody3D] = []
+    _collect_static_bodies(_house_interior, bodies)
+    for body in bodies:
+        body.collision_layer = 1 if enabled else 0
+        body.collision_mask = 0
+
+
+func _collect_static_bodies(root: Node, result: Array[StaticBody3D]) -> void:
+    if root is StaticBody3D:
+        result.append(root as StaticBody3D)
+    for child in root.get_children():
+        _collect_static_bodies(child, result)
+
+
+func _try_house_interaction() -> void:
+    if not is_instance_valid(_player) or not is_instance_valid(_house_instance):
+        return
+    if _inside_house:
+        var exit_position := HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.0, -2.55)
+        if _player.global_position.distance_to(exit_position) <= 2.5:
+            _inside_house = false
+            _set_interior_collision_enabled(false)
+            _house_interior.visible = false
+            _player.velocity = Vector3.ZERO
+            _player.global_position = _house_instance.to_global(Vector3(0.0, 0.05, -2.55))
+            _player.rotation.y = 0.0
+            if not OS.has_feature("mobile") and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and not _is_paused:
+                Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+    else:
+        var door_position := _house_instance.to_global(Vector3(0.0, 0.05, -2.45))
+        if _player.global_position.distance_to(door_position) <= 3.2:
+            _inside_house = true
+            _house_interior.visible = true
+            _set_interior_collision_enabled(true)
+            _player.velocity = Vector3.ZERO
+            _player.global_position = HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.05, 0.0)
+            _player.rotation.y = 0.0
+            _camera.rotation.x = 0.0
+
+
+func _update_interaction_prompt() -> void:
+    if not is_instance_valid(_interact_prompt) or not is_instance_valid(_player):
+        return
+    var can_interact := false
+    var caption := ""
+    if _inside_house:
+        var exit_position := HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.0, -2.55)
+        can_interact = _player.global_position.distance_to(exit_position) <= 2.5
+        caption = "E — выйти на улицу"
+    elif is_instance_valid(_house_instance):
+        var door_position := _house_instance.to_global(Vector3(0.0, 0.05, -2.45))
+        can_interact = _player.global_position.distance_to(door_position) <= 3.2
+        caption = "E — войти в дом"
+    _interact_prompt.visible = can_interact
+    _interact_prompt.text = caption
+    if is_instance_valid(_interact_button):
+        _interact_button.visible = can_interact
+        _interact_button.text = "ВЫЙТИ" if _inside_house else "ВОЙТИ"
 
 
 func _get_far_house_mesh() -> ArrayMesh:
@@ -506,20 +758,16 @@ func _place_tree(tree_scenes: Array[PackedScene], point: Vector3) -> void:
     tree_root.scale = Vector3.ONE * scale_value
     add_child(tree_root)
 
-    tree.name = "Tree_NearLOD"
+    tree.name = "Tree_DetailedModel"
     tree_root.add_child(tree)
     _apply_tree_wind(tree)
-    _set_mesh_visibility_range(tree, 0.0, TREE_NEAR_LOD_END)
-
-    var far_lod := MeshInstance3D.new()
-    far_lod.name = "Tree_FarLOD"
-    far_lod.mesh = _get_far_tree_mesh()
-    far_lod.material_override = _get_far_tree_material()
-    far_lod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    far_lod.visibility_range_begin = TREE_NEAR_LOD_END
-    far_lod.visibility_range_end = TREE_FAR_LOD_END
-    far_lod.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-    tree_root.add_child(far_lod)
+    # No distance swap: the imported textured model remains visible at every range.
+    _set_mesh_visibility_range(tree, 0.0, 0.0)
+    var detailed_meshes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(tree, detailed_meshes)
+    for detailed_mesh in detailed_meshes:
+        _tree_shadow_meshes.append(detailed_mesh)
+        detailed_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
     _add_tree_hitbox(point, scale_value)
     _tree_count += 1
@@ -720,14 +968,11 @@ void vertex() {
 void fragment() {
     vec4 base_color = albedo_color;
     if (use_texture) {
-        float mip_loss = v_distance_lod * texture_detail_loss_per_step;
-        base_color *= textureLod(albedo_texture, UV, mip_loss);
+        base_color *= texture(albedo_texture, UV);
     }
     base_color *= COLOR;
-    float fog_mix = clamp(v_distance_lod * 0.78, 0.0, 0.78);
-    vec3 fog_gray = vec3(0.48, 0.55, 0.53);
-    base_color.rgb = mix(base_color.rgb, vec3(dot(base_color.rgb, vec3(0.299, 0.587, 0.114))), fog_mix * 0.58);
-    base_color.rgb = mix(base_color.rgb, fog_gray, fog_mix * 0.34);
+    # Keep the original material texture and color at every distance.
+    # Distant mip selection is left to the renderer; no gray or untextured proxy mesh.
     ALBEDO = base_color.rgb;
     ALPHA = base_color.a;
     ALPHA_SCISSOR_THRESHOLD = 0.32;
@@ -750,11 +995,187 @@ void fragment() {
     return material
 
 
+func _update_distance_shadows() -> void:
+    if not is_instance_valid(_camera):
+        return
+    var shadow_distance := TREE_NEAR_LOD_END
+    for mesh_instance in _tree_shadow_meshes:
+        if not is_instance_valid(mesh_instance):
+            continue
+        var near_enough := _camera.global_position.distance_to(mesh_instance.global_position) <= shadow_distance
+        mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near_enough and not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    for mesh_instance in _house_shadow_meshes:
+        if not is_instance_valid(mesh_instance):
+            continue
+        var near_enough := _camera.global_position.distance_to(mesh_instance.global_position) <= HOUSE_LOD_NEAR_END
+        mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near_enough and not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _collect_mesh_instances(node: Node, result: Array[MeshInstance3D]) -> void:
     if node is MeshInstance3D:
         result.append(node as MeshInstance3D)
     for child in node.get_children():
         _collect_mesh_instances(child, result)
+
+
+func _create_villager() -> bool:
+    _villager = Node3D.new()
+    _villager.name = "Villager"
+    add_child(_villager)
+
+    var coat := StandardMaterial3D.new()
+    coat.albedo_color = Color(0.26, 0.38, 0.31)
+    coat.roughness = 0.96
+    var trousers := StandardMaterial3D.new()
+    trousers.albedo_color = Color(0.25, 0.24, 0.20)
+    trousers.roughness = 1.0
+    var skin := StandardMaterial3D.new()
+    skin.albedo_color = Color(0.72, 0.48, 0.34)
+    skin.roughness = 0.9
+    var leather := StandardMaterial3D.new()
+    leather.albedo_color = Color(0.20, 0.12, 0.075)
+    leather.roughness = 0.95
+    var hat_material := StandardMaterial3D.new()
+    hat_material.albedo_color = Color(0.46, 0.29, 0.13)
+    hat_material.roughness = 0.94
+
+    var torso := MeshInstance3D.new()
+    var torso_mesh := CapsuleMesh.new()
+    torso_mesh.radius = 0.28
+    torso_mesh.height = 0.82
+    torso.mesh = torso_mesh
+    torso.position = Vector3(0.0, 1.26, 0.0)
+    torso.material_override = coat
+    _villager.add_child(torso)
+
+    var head := MeshInstance3D.new()
+    var head_mesh := SphereMesh.new()
+    head_mesh.radius = 0.235
+    head_mesh.height = 0.47
+    head.mesh = head_mesh
+    head.position = Vector3(0.0, 1.86, -0.015)
+    head.material_override = skin
+    _villager.add_child(head)
+
+    var cap := MeshInstance3D.new()
+    var cap_mesh := CylinderMesh.new()
+    cap_mesh.top_radius = 0.17
+    cap_mesh.bottom_radius = 0.25
+    cap_mesh.height = 0.16
+    cap.mesh = cap_mesh
+    cap.position = Vector3(0.0, 2.08, 0.0)
+    cap.material_override = hat_material
+    _villager.add_child(cap)
+
+    var cap_brim := MeshInstance3D.new()
+    var brim_mesh := CylinderMesh.new()
+    brim_mesh.top_radius = 0.27
+    brim_mesh.bottom_radius = 0.27
+    brim_mesh.height = 0.045
+    cap_brim.mesh = brim_mesh
+    cap_brim.position = Vector3(0.0, 2.02, 0.0)
+    cap_brim.material_override = leather
+    _villager.add_child(cap_brim)
+
+    var left_leg := _create_villager_limb("LeftLeg", Vector3(-0.145, 0.91, 0.0), 0.105, 0.66, trousers, -0.31)
+    var right_leg := _create_villager_limb("RightLeg", Vector3(0.145, 0.91, 0.0), 0.105, 0.66, trousers, -0.31)
+    var left_arm := _create_villager_limb("LeftArm", Vector3(-0.31, 1.43, 0.0), 0.085, 0.62, coat, -0.23)
+    var right_arm := _create_villager_limb("RightArm", Vector3(0.31, 1.43, 0.0), 0.085, 0.62, coat, -0.23)
+    left_arm.rotation.z = deg_to_rad(13.0)
+    right_arm.rotation.z = deg_to_rad(-13.0)
+
+    var belt := MeshInstance3D.new()
+    var belt_mesh := BoxMesh.new()
+    belt_mesh.size = Vector3(0.48, 0.10, 0.34)
+    belt.mesh = belt_mesh
+    belt.position = Vector3(0.0, 0.98, 0.0)
+    belt.material_override = leather
+    _villager.add_child(belt)
+
+    _villager_animation = AnimationPlayer.new()
+    _villager_animation.name = "VillagerAnimation"
+    _villager_animation.root_node = NodePath("..")
+    _villager.add_child(_villager_animation)
+    var walk := Animation.new()
+    walk.resource_name = "Walk"
+    walk.length = 0.9
+    walk.loop_mode = Animation.LOOP_LINEAR
+    _add_villager_walk_track(walk, "LeftLeg:rotation", Vector3.ZERO, Vector3(deg_to_rad(25.0), 0.0, 0.0))
+    _add_villager_walk_track(walk, "RightLeg:rotation", Vector3(deg_to_rad(25.0), 0.0, 0.0), Vector3.ZERO)
+    _add_villager_walk_track(walk, "LeftArm:rotation", Vector3(deg_to_rad(-18.0), 0.0, deg_to_rad(13.0)), Vector3(deg_to_rad(18.0), 0.0, deg_to_rad(13.0)))
+    _add_villager_walk_track(walk, "RightArm:rotation", Vector3(deg_to_rad(18.0), 0.0, deg_to_rad(-13.0)), Vector3(deg_to_rad(-18.0), 0.0, deg_to_rad(-13.0)))
+    var library := AnimationLibrary.new()
+    library.add_animation("Walk", walk)
+    _villager_animation.add_animation_library("", library)
+
+    _villager_targets = [
+        _house_instance.to_global(Vector3(0.0, 0.05, -2.65)),
+        _house_instance.to_global(Vector3(-1.70, 0.05, -3.00)),
+        _house_instance.to_global(Vector3(-2.35, 0.05, -1.45)),
+        _house_instance.to_global(Vector3(-1.35, 0.05, 0.75)),
+        _house_instance.to_global(Vector3(0.0, 0.05, -2.65))
+    ]
+    _villager.global_position = _villager_targets[0]
+    _villager.visible = false
+    _villager_wait = 3.0
+    return _villager_animation.has_animation("Walk") and _villager_targets.size() >= 5
+
+
+func _create_villager_limb(node_name: String, pivot_position: Vector3, radius: float, height: float, material: Material, mesh_y: float) -> Node3D:
+    var pivot := Node3D.new()
+    pivot.name = node_name
+    pivot.position = pivot_position
+    var mesh_instance := MeshInstance3D.new()
+    var capsule := CapsuleMesh.new()
+    capsule.radius = radius
+    capsule.height = height
+    mesh_instance.mesh = capsule
+    mesh_instance.position.y = mesh_y
+    mesh_instance.material_override = material
+    pivot.add_child(mesh_instance)
+    _villager.add_child(pivot)
+    return pivot
+
+
+func _add_villager_walk_track(animation: Animation, track_path: String, first_pose: Vector3, opposite_pose: Vector3) -> void:
+    var track := animation.add_track(Animation.TYPE_VALUE)
+    animation.track_set_path(track, NodePath(track_path))
+    animation.track_insert_key(track, 0.0, first_pose)
+    animation.track_insert_key(track, animation.length * 0.5, opposite_pose)
+    animation.track_insert_key(track, animation.length, first_pose)
+
+
+func _update_villager(delta: float) -> void:
+    if not is_instance_valid(_villager) or not is_instance_valid(_villager_animation):
+        return
+    if _villager_wait > 0.0:
+        _villager_wait = maxf(0.0, _villager_wait - delta)
+        if _villager_wait <= 0.0:
+            _villager.visible = true
+            _villager_target_index = 0
+            _villager_animation.play("Walk")
+        return
+    if not _villager.visible:
+        return
+    if _villager_target_index >= _villager_targets.size():
+        _villager.visible = false
+        _villager_animation.stop()
+        _villager_wait = 12.0
+        return
+
+    var target := _villager_targets[_villager_target_index]
+    var direction := target - _villager.global_position
+    direction.y = 0.0
+    if direction.length() <= 0.22:
+        _villager_target_index += 1
+        if _villager_target_index >= _villager_targets.size():
+            _villager.visible = false
+            _villager_animation.stop()
+            _villager_wait = 12.0
+        return
+    var heading := direction.normalized()
+    _villager.global_position += heading * 1.15 * delta
+    _villager.look_at(_villager.global_position + heading, Vector3.UP)
 
 
 func _create_player() -> void:
@@ -783,6 +1204,77 @@ func _create_player() -> void:
         Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _toggle_pause() -> void:
+    _is_paused = not _is_paused
+    get_tree().paused = _is_paused
+    if _is_paused:
+        Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+        _show_pause_menu()
+    else:
+        if is_instance_valid(_pause_layer):
+            _pause_layer.queue_free()
+            _pause_layer = null
+        if not OS.has_feature("mobile"):
+            Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _show_pause_menu() -> void:
+    if is_instance_valid(_pause_layer):
+        return
+    _pause_layer = CanvasLayer.new()
+    _pause_layer.name = "PauseMenu"
+    _pause_layer.layer = 100
+    _pause_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+    add_child(_pause_layer)
+
+    var backdrop := ColorRect.new()
+    backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    backdrop.color = Color(0.025, 0.04, 0.035, 0.82)
+    backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+    _pause_layer.add_child(backdrop)
+
+    var panel := PanelContainer.new()
+    panel.anchor_left = 0.5
+    panel.anchor_right = 0.5
+    panel.anchor_top = 0.5
+    panel.anchor_bottom = 0.5
+    panel.offset_left = -190.0
+    panel.offset_right = 190.0
+    panel.offset_top = -170.0
+    panel.offset_bottom = 170.0
+    var panel_style := StyleBoxFlat.new()
+    panel_style.bg_color = Color(0.12, 0.15, 0.12, 0.98)
+    panel_style.border_color = Color(0.67, 0.57, 0.36, 0.95)
+    panel_style.set_border_width_all(2)
+    panel_style.set_corner_radius_all(14)
+    panel.add_theme_stylebox_override("panel", panel_style)
+    _pause_layer.add_child(panel)
+
+    var column := VBoxContainer.new()
+    column.alignment = BoxContainer.ALIGNMENT_CENTER
+    column.add_theme_constant_override("separation", 18)
+    panel.add_child(column)
+
+    var title := Label.new()
+    title.text = "ПАУЗА"
+    title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    title.add_theme_font_size_override("font_size", 32)
+    title.add_theme_color_override("font_color", Color(0.91, 0.83, 0.62))
+    column.add_child(title)
+
+    var resume_button := Button.new()
+    resume_button.text = "ПРОДОЛЖИТЬ"
+    resume_button.custom_minimum_size = Vector2(280.0, 48.0)
+    resume_button.pressed.connect(_toggle_pause)
+    column.add_child(resume_button)
+
+    var menu_button := Button.new()
+    menu_button.text = "В ГЛАВНОЕ МЕНЮ"
+    menu_button.custom_minimum_size = Vector2(280.0, 48.0)
+    menu_button.pressed.connect(_return_to_menu)
+    column.add_child(menu_button)
+
+
 func _create_hud() -> void:
     var layer := CanvasLayer.new()
     layer.name = "WorldHUD"
@@ -797,9 +1289,9 @@ func _create_hud() -> void:
     instructions.add_theme_color_override("font_shadow_color", Color(0.05, 0.10, 0.08, 0.8))
     instructions.add_theme_constant_override("shadow_offset_x", 1)
     instructions.add_theme_constant_override("shadow_offset_y", 2)
-    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   F10 — меню"
+    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   Alt — курсор   ·   Esc — пауза"
     if OS.has_feature("mobile"):
-        instructions.text = "Левый палец — движение   ·   Правый — обзор"
+        instructions.text = "Левый палец — движение   ·   Правый — обзор   ·   E — действие"
     layer.add_child(instructions)
 
     var crosshair := Label.new()
@@ -819,6 +1311,23 @@ func _create_hud() -> void:
     crosshair.add_theme_color_override("font_color", Color(1.0, 0.97, 0.86, 0.88))
     layer.add_child(crosshair)
 
+    _interact_prompt = Label.new()
+    _interact_prompt.name = "HouseInteractionHint"
+    _interact_prompt.anchor_left = 0.5
+    _interact_prompt.anchor_right = 0.5
+    _interact_prompt.anchor_top = 1.0
+    _interact_prompt.anchor_bottom = 1.0
+    _interact_prompt.offset_left = -190.0
+    _interact_prompt.offset_right = 190.0
+    _interact_prompt.offset_top = -106.0
+    _interact_prompt.offset_bottom = -68.0
+    _interact_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _interact_prompt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    _interact_prompt.add_theme_font_size_override("font_size", 19)
+    _interact_prompt.add_theme_color_override("font_color", Color(1.0, 0.91, 0.70))
+    _interact_prompt.visible = false
+    layer.add_child(_interact_prompt)
+
     var menu_button := Button.new()
     menu_button.name = "ReturnToMenu"
     menu_button.text = "В МЕНЮ"
@@ -833,6 +1342,21 @@ func _create_hud() -> void:
     layer.add_child(menu_button)
 
     if OS.has_feature("mobile"):
+        _interact_button = Button.new()
+        _interact_button.name = "HouseInteractButton"
+        _interact_button.text = "ВОЙТИ"
+        _interact_button.anchor_left = 1.0
+        _interact_button.anchor_right = 1.0
+        _interact_button.anchor_top = 1.0
+        _interact_button.anchor_bottom = 1.0
+        _interact_button.offset_left = -156.0
+        _interact_button.offset_right = -24.0
+        _interact_button.offset_top = -206.0
+        _interact_button.offset_bottom = -154.0
+        _interact_button.visible = false
+        _interact_button.pressed.connect(_try_house_interaction)
+        layer.add_child(_interact_button)
+
         var stick_base := Panel.new()
         stick_base.name = "TouchJoystickBase"
         stick_base.position = Vector2(46.0, get_viewport().get_visible_rect().size.y - 164.0)
@@ -856,5 +1380,7 @@ func _create_hud() -> void:
 
 
 func _return_to_menu() -> void:
+    get_tree().paused = false
+    _is_paused = false
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     get_tree().change_scene_to_file("res://Scenes/Main.tscn")
