@@ -57,8 +57,6 @@ def fetch(url: str, destination: Path, expected_sha256: str) -> None:
 
 
 def install_ambientcg_textures() -> None:
-    archive = CACHE / "Grass001_1K-JPG.zip"
-    fetch(AMBIENT_URL, archive, AMBIENT_SHA256)
     WORLD.mkdir(parents=True, exist_ok=True)
     required = {
         "Grass001_1K-JPG_Color.jpg": "grass_color.jpg",
@@ -66,11 +64,27 @@ def install_ambientcg_textures() -> None:
         "Grass001_1K-JPG_Roughness.jpg": "grass_roughness.jpg",
         "Grass001_1K-JPG_AmbientOcclusion.jpg": "grass_ao.jpg",
     }
+
+    # The CC0 ambientCG maps are checked into the repository so the Windows
+    # runner does not depend on ambientCG being reachable during every build.
+    bundled = [WORLD / output for output in required.values()]
+    if all(
+        target.is_file()
+        and target.stat().st_size > 1000
+        and target.read_bytes()[:3] == b"\xff\xd8\xff"
+        for target in bundled
+    ):
+        for target in bundled:
+            print(f"Using bundled ambientCG CC0 texture: {target.name} ({target.stat().st_size} bytes)")
+        return
+
+    archive = CACHE / "Grass001_1K-JPG.zip"
+    fetch(AMBIENT_URL, archive, AMBIENT_SHA256)
     with zipfile.ZipFile(archive) as source:
         for original, output in required.items():
             data = source.read(original)
-            if len(data) < 1000:
-                raise RuntimeError(f"AmbientCG texture looks truncated: {original}")
+            if len(data) < 1000 or data[:3] != b"\xff\xd8\xff":
+                raise RuntimeError(f"AmbientCG texture looks truncated or invalid: {original}")
             target = WORLD / output
             if not target.is_file() or sha256(target) != hashlib.sha256(data).hexdigest():
                 target.write_bytes(data)
