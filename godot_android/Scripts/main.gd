@@ -83,6 +83,13 @@ func _ready() -> void:
 		world_valid = world_valid and absf(float(world_instance.get_meta("creek_center_distance_m", 0.0)) - 10.0) < 0.01
 		world_valid = world_valid and world_instance.find_child("CreekWater", true, false) != null
 		world_valid = world_valid and world_instance.find_child("VillageHouse", true, false) != null
+		world_valid = world_valid and world_instance.find_child("House_LOD0", true, false) != null
+		world_valid = world_valid and world_instance.find_child("House_LOD1", true, false) != null
+		world_valid = world_valid and world_instance.find_child("House_LOD2", true, false) != null
+		world_valid = world_valid and world_instance.find_child("HouseHitbox", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Tree_FarLOD", true, false) != null
+		world_valid = world_valid and int(world_instance.get_meta("house_lod_levels", 0)) == 3
+		world_valid = world_valid and int(world_instance.get_meta("tree_far_lod_count", 0)) >= 20
 		if world_valid:
 			print("KINGDOMS_WORLD_SMOKE_TEST_OK")
 			get_tree().quit(0)
