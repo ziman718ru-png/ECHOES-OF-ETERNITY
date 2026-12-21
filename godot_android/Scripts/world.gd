@@ -20,6 +20,9 @@ const PLAYER_SPEED := 5.0
 const LOOK_SENSITIVITY := 0.0025
 const MOBILE_LOOK_SENSITIVITY := 0.0040
 const GRAVITY := 22.0
+const DISTANCE_LOD_STEP := 100.0
+const TEXTURE_DETAIL_LOSS_PER_STEP := 0.35
+const GEOMETRY_DETAIL_LOSS_PER_STEP := 0.20
 
 var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
@@ -169,7 +172,7 @@ func _build_environment() -> void:
 
     environment.fog_enabled = true
     environment.fog_light_color = Color(0.67, 0.77, 0.72)
-    environment.fog_density = 0.0014
+    environment.fog_density = 0.0020
     environment.fog_sky_affect = 0.22
     environment.glow_enabled = true
     environment.glow_intensity = 0.18
@@ -183,7 +186,7 @@ func _build_environment() -> void:
     sun.light_color = Color(1.0, 0.94, 0.82)
     sun.light_energy = 1.28
     sun.shadow_enabled = true
-    sun.directional_shadow_max_distance = 68.0
+    sun.directional_shadow_max_distance = 48.0
     sun.shadow_bias = 0.035
     add_child(sun)
 
@@ -344,6 +347,7 @@ func _build_house() -> bool:
     _house_instance.scale = Vector3.ONE * 4.0
     add_child(_house_instance)
     _house_instance.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
+    _add_box_hitbox("HouseHitbox", HOUSE_POSITION + Vector3(0.0, 2.0, 0.0), Vector3(10.0, 5.0, 9.0))
     return true
 
 
@@ -388,6 +392,7 @@ func _place_tree(tree_scenes: Array[PackedScene], point: Vector3) -> void:
     tree.scale = Vector3.ONE * scale_value
     _apply_tree_wind(tree)
     add_child(tree)
+    _add_tree_hitbox(point, scale_value)
     _tree_count += 1
 
 
@@ -410,6 +415,35 @@ func _apply_tree_wind(root: Node) -> void:
         for surface_index in range(mesh_instance.mesh.get_surface_count()):
             var source_material := mesh_instance.get_active_material(surface_index) as BaseMaterial3D
             mesh_instance.set_surface_override_material(surface_index, _make_wind_material(source_material, false))
+
+
+func _add_tree_hitbox(point: Vector3, scale_value: float) -> void:
+    var body := StaticBody3D.new()
+    body.name = "TreeHitbox_%02d" % (_tree_count + 1)
+    body.position = point + Vector3(0.0, 1.15 * scale_value, 0.0)
+    body.collision_layer = 1
+    body.collision_mask = 0
+    var collision := CollisionShape3D.new()
+    var capsule := CapsuleShape3D.new()
+    capsule.radius = 0.34 * scale_value
+    capsule.height = 2.3 * scale_value
+    collision.shape = capsule
+    body.add_child(collision)
+    add_child(body)
+
+
+func _add_box_hitbox(hitbox_name: String, center: Vector3, dimensions: Vector3) -> void:
+    var body := StaticBody3D.new()
+    body.name = hitbox_name
+    body.position = center
+    body.collision_layer = 1
+    body.collision_mask = 0
+    var collision := CollisionShape3D.new()
+    var box := BoxShape3D.new()
+    box.size = dimensions
+    collision.shape = box
+    body.add_child(collision)
+    add_child(body)
 
 
 func _build_grass() -> void:
@@ -476,22 +510,34 @@ uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform bool use_texture = false;
 uniform float maximum_height = 7.0;
 uniform float sway_amount = 0.08;
+uniform float distance_lod_step = 100.0;
+uniform float texture_detail_loss_per_step = 0.35;
+uniform float geometry_detail_loss_per_step = 0.20;
+varying float v_distance_lod;
 
 void vertex() {
+    float camera_distance = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+    v_distance_lod = floor(camera_distance / max(distance_lod_step, 1.0));
+    float geometry_quality = max(0.35, 1.0 - v_distance_lod * geometry_detail_loss_per_step);
     float height_weight = clamp(VERTEX.y / maximum_height, 0.0, 1.0);
     height_weight = height_weight * height_weight;
     float wind_x = sin(TIME * 0.82 + VERTEX.x * 0.72 + VERTEX.z * 0.56) * sway_amount;
     float wind_z = cos(TIME * 0.69 + VERTEX.x * 0.41 + VERTEX.y * 0.62) * sway_amount * 0.34;
-    VERTEX.x += wind_x * height_weight;
-    VERTEX.z += wind_z * height_weight;
+    VERTEX.x += wind_x * height_weight * geometry_quality;
+    VERTEX.z += wind_z * height_weight * geometry_quality;
 }
 
 void fragment() {
     vec4 base_color = albedo_color;
     if (use_texture) {
-        base_color *= texture(albedo_texture, UV);
+        float mip_loss = v_distance_lod * log2(1.0 / max(0.05, 1.0 - texture_detail_loss_per_step));
+        base_color *= textureLod(albedo_texture, UV, mip_loss);
     }
     base_color *= COLOR;
+    float fog_mix = clamp(v_distance_lod * 0.30 + smoothstep(55.0, 105.0, length(VERTEX)), 0.0, 0.78);
+    vec3 fog_gray = vec3(0.48, 0.55, 0.53);
+    base_color.rgb = mix(base_color.rgb, vec3(dot(base_color.rgb, vec3(0.299, 0.587, 0.114))), fog_mix * 0.58);
+    base_color.rgb = mix(base_color.rgb, fog_gray, fog_mix * 0.34);
     ALBEDO = base_color.rgb;
     ALPHA = base_color.a;
     ALPHA_SCISSOR_THRESHOLD = 0.32;
@@ -508,6 +554,9 @@ void fragment() {
         material.set_shader_parameter("albedo_color", Color(0.40, 0.66, 0.28, 1.0))
     material.set_shader_parameter("maximum_height", maximum_height)
     material.set_shader_parameter("sway_amount", sway_amount)
+    material.set_shader_parameter("distance_lod_step", DISTANCE_LOD_STEP)
+    material.set_shader_parameter("texture_detail_loss_per_step", TEXTURE_DETAIL_LOSS_PER_STEP)
+    material.set_shader_parameter("geometry_detail_loss_per_step", GEOMETRY_DETAIL_LOSS_PER_STEP)
     return material
 
 
