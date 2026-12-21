@@ -443,9 +443,9 @@ func _build_house() -> bool:
     _add_house_collision("HouseHitbox_FrontLeft", Vector3(-4.092, 5.28, -5.962), Vector3(2.816, 10.56, 0.506))
     _add_house_collision("HouseHitbox_FrontRight", Vector3(4.092, 5.28, -5.962), Vector3(2.816, 10.56, 0.506))
     # Close the oversized doorway on both sides, leaving only a 1.35 m single-door opening.
-    _add_house_collision("HouseHitbox_FrontEntryLeft", Vector3(-1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
-    _add_house_collision("HouseHitbox_FrontEntryRight", Vector3(1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
-    _add_house_collision("HouseHitbox_DoorUpperPanel", Vector3(0.0, 2.63, -5.962), Vector3(1.36, 0.96, 0.506))
+    _add_house_collision("HouseHitbox_FrontEntryLeft", Vector3(-1.717, 1.55, -5.962), Vector3(1.934, 3.10, 0.506))
+    _add_house_collision("HouseHitbox_FrontEntryRight", Vector3(1.717, 1.55, -5.962), Vector3(1.934, 3.10, 0.506))
+    _add_house_collision("HouseHitbox_DoorUpperPanel", Vector3(0.0, 2.63, -5.962), Vector3(1.50, 0.96, 0.506))
     _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 3.542, -5.962), Vector3(5.368, 0.858, 0.506))
 
     _build_house_door()
@@ -474,7 +474,7 @@ func _build_house_door() -> void:
 
     _house_door_pivot = Node3D.new()
     _house_door_pivot.name = "HouseDoorPivot"
-    _house_door_pivot.position = Vector3(-0.675, 0.0, -5.962)
+    _house_door_pivot.position = Vector3(-0.72, 0.0, -5.962)
     door_root.add_child(_house_door_pivot)
 
     var door_scene := load("res://Assets/HouseInterior/Door_3.fbx") as PackedScene
@@ -485,8 +485,8 @@ func _build_house_door() -> void:
     if door_model == null:
         return
     door_model.name = "QuaterniusDoorModel"
-    door_model.position = Vector3(0.675, 0.0, 0.0)
-    door_model.scale = Vector3(0.62, 1.05, 1.0)
+    door_model.position = Vector3(0.72, 0.0, 0.0)
+    door_model.scale = Vector3(0.65, 1.05, 1.0)
     _house_door_pivot.add_child(door_model)
 
     # The source house mesh has a very wide entrance. Add matching timber
@@ -498,9 +498,9 @@ func _build_house_door() -> void:
         var side_panel := MeshInstance3D.new()
         side_panel.name = "SingleDoorSidePanel_%s" % ("Left" if side < 0 else "Right")
         var panel_mesh := BoxMesh.new()
-        panel_mesh.size = Vector3(2.034, 3.10, 0.12)
+        panel_mesh.size = Vector3(1.934, 3.10, 0.12)
         side_panel.mesh = panel_mesh
-        side_panel.position = Vector3(float(side) * 1.667, 1.55, -5.962)
+        side_panel.position = Vector3(float(side) * 1.717, 1.55, -5.962)
         side_panel.material_override = side_panel_material
         side_panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         door_root.add_child(side_panel)
@@ -509,7 +509,7 @@ func _build_house_door() -> void:
     var upper_panel := MeshInstance3D.new()
     upper_panel.name = "SingleDoorUpperPanel"
     var upper_panel_mesh := BoxMesh.new()
-    upper_panel_mesh.size = Vector3(1.36, 0.96, 0.12)
+    upper_panel_mesh.size = Vector3(1.50, 0.96, 0.12)
     upper_panel.mesh = upper_panel_mesh
     upper_panel.position = Vector3(0.0, 2.63, -5.962)
     upper_panel.material_override = side_panel_material
@@ -517,13 +517,13 @@ func _build_house_door() -> void:
 
     var door_body := AnimatableBody3D.new()
     door_body.name = "DoorMovingCollider"
-    door_body.position = Vector3(0.675, 1.073, 0.0)
+    door_body.position = Vector3(0.72, 1.073, 0.0)
     door_body.sync_to_physics = true
     door_body.collision_layer = 1
     door_body.collision_mask = 0
     var door_collision := CollisionShape3D.new()
     var door_shape := BoxShape3D.new()
-    door_shape.size = Vector3(1.36, 2.18, 0.20)
+    door_shape.size = Vector3(1.44, 2.18, 0.20)
     door_collision.shape = door_shape
     door_body.add_child(door_collision)
     _house_door_pivot.add_child(door_body)
@@ -667,7 +667,7 @@ func _build_house_interior() -> bool:
     _add_interior_hitbox("HouseInteriorBarrelHitbox_Right", Vector3(3.8, 0.55, 1.0), Vector3(0.8, 1.1, 0.8))
 
     # The walkable floor has one simple box collider; imported mesh triangles are never blockers.
-    _add_interior_hitbox("HouseInteriorFloorHitbox", Vector3(0.0, -0.12, -0.80), Vector3(9.0, 0.24, 9.5))
+    _add_interior_hitbox("HouseInteriorFloorHitbox", Vector3(0.0, -0.12, -1.05), Vector3(9.0, 0.24, 10.6))
 
     # Inner wall hitboxes remain solid even if an imported asset changes.
     _add_interior_hitbox("HouseInteriorLeftWallHitbox", Vector3(-4.62, 2.55, -0.8), Vector3(0.20, 5.1, 8.0))
