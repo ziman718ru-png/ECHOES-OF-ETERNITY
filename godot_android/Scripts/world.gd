@@ -442,6 +442,9 @@ func _build_house() -> bool:
     _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 5.28, 3.982), Vector3(10.296, 10.56, 0.528))
     _add_house_collision("HouseHitbox_FrontLeft", Vector3(-4.092, 5.28, -5.962), Vector3(2.816, 10.56, 0.506))
     _add_house_collision("HouseHitbox_FrontRight", Vector3(4.092, 5.28, -5.962), Vector3(2.816, 10.56, 0.506))
+    # Close the oversized doorway on both sides, leaving only a 1.35 m single-door opening.
+    _add_house_collision("HouseHitbox_FrontEntryLeft", Vector3(-1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
+    _add_house_collision("HouseHitbox_FrontEntryRight", Vector3(1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
     _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 3.542, -5.962), Vector3(5.368, 0.858, 0.506))
 
     _build_house_door()
@@ -470,7 +473,7 @@ func _build_house_door() -> void:
 
     _house_door_pivot = Node3D.new()
     _house_door_pivot.name = "HouseDoorPivot"
-    _house_door_pivot.position = Vector3(-2.684, 0.0, -5.962)
+    _house_door_pivot.position = Vector3(-0.675, 0.0, -5.962)
     door_root.add_child(_house_door_pivot)
 
     var door_scene := load("res://Assets/HouseInterior/Door_3.fbx") as PackedScene
@@ -481,19 +484,19 @@ func _build_house_door() -> void:
     if door_model == null:
         return
     door_model.name = "QuaterniusDoorModel"
-    door_model.position = Vector3(2.684, 0.0, 0.0)
-    door_model.scale = Vector3(2.42, 1.485, 1.1)
+    door_model.position = Vector3(0.675, 0.0, 0.0)
+    door_model.scale = Vector3(0.62, 1.05, 1.0)
     _house_door_pivot.add_child(door_model)
 
     var door_body := AnimatableBody3D.new()
     door_body.name = "DoorMovingCollider"
-    door_body.position = Vector3(2.684, 1.518, 0.0)
+    door_body.position = Vector3(0.675, 1.073, 0.0)
     door_body.sync_to_physics = true
     door_body.collision_layer = 1
     door_body.collision_mask = 0
     var door_collision := CollisionShape3D.new()
     var door_shape := BoxShape3D.new()
-    door_shape.size = Vector3(5.302, 3.036, 0.198)
+    door_shape.size = Vector3(1.36, 2.18, 0.20)
     door_collision.shape = door_shape
     door_body.add_child(door_collision)
     _house_door_pivot.add_child(door_body)
@@ -508,7 +511,8 @@ func _set_house_door_open(open: bool) -> void:
     _house_door_tween = create_tween()
     _house_door_tween.set_trans(Tween.TRANS_CUBIC)
     _house_door_tween.set_ease(Tween.EASE_IN_OUT)
-    var target_rotation := Vector3(0.0, deg_to_rad(-100.0) if open else 0.0, 0.0)
+    # Swing the leaf outward, away from the passage, so it never sweeps through the player.
+    var target_rotation := Vector3(0.0, deg_to_rad(100.0) if open else 0.0, 0.0)
     _house_door_tween.tween_property(_house_door_pivot, "rotation", target_rotation, 0.72)
 
 
@@ -610,22 +614,14 @@ func _build_house_interior() -> bool:
         push_error("The downloaded CC0 interior contains no renderable mesh.")
         return false
 
+    # Imported scene meshes are visuals only. Building concave trimesh colliders
+    # from every imported surface created invisible blockers across open passages.
+    # Use explicit room/furniture hitboxes below instead.
     var collision_count := 0
     for mesh_instance in interior_meshes:
         if mesh_instance.mesh == null:
             continue
         mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        var collider := StaticBody3D.new()
-        collider.name = "HouseInteriorMeshCollider"
-        collider.collision_layer = 1
-        collider.collision_mask = 0
-        var collision := CollisionShape3D.new()
-        var triangle_shape := mesh_instance.mesh.create_trimesh_shape()
-        if triangle_shape == null:
-            continue
-        collision.shape = triangle_shape
-        collider.add_child(collision)
-        mesh_instance.add_child(collider)
         collision_count += 1
 
     # Downloaded Quaternius CC0 furniture makes this a lived-in home.
@@ -642,6 +638,9 @@ func _build_house_interior() -> bool:
     _add_interior_hitbox("HouseInteriorCounterHitbox", Vector3(2.8, 0.75, -2.2), Vector3(2.2, 1.5, 1.1))
     _add_interior_hitbox("HouseInteriorBarrelHitbox_Left", Vector3(-3.7, 0.55, 1.2), Vector3(0.8, 1.1, 0.8))
     _add_interior_hitbox("HouseInteriorBarrelHitbox_Right", Vector3(3.8, 0.55, 1.0), Vector3(0.8, 1.1, 0.8))
+
+    # The walkable floor has one simple box collider; imported mesh triangles are never blockers.
+    _add_interior_hitbox("HouseInteriorFloorHitbox", Vector3(0.0, -0.12, -0.80), Vector3(9.0, 0.24, 9.5))
 
     # Inner wall hitboxes remain solid even if an imported asset changes.
     _add_interior_hitbox("HouseInteriorLeftWallHitbox", Vector3(-4.62, 2.55, -0.8), Vector3(0.20, 5.1, 8.0))
@@ -666,11 +665,11 @@ func _build_house_interior() -> bool:
     room_light.shadow_enabled = false
     _house_interior.add_child(room_light)
 
-    _house_interior_collision_ready = collision_count > 0 and _house_interior.find_child("HouseInteriorTableHitbox", true, false) != null
+    _house_interior_collision_ready = collision_count > 0 and _house_interior.find_child("HouseInteriorFloorHitbox", true, false) != null and _house_interior.find_child("HouseInteriorTableHitbox", true, false) != null
     set_meta("house_entry_same_world", true)
     set_meta("house_assets_from_internet", assets_ok)
     set_meta("house_interior_model_from_internet", collision_count > 0)
-    set_meta("house_interior_collision_count", collision_count + 10)
+    set_meta("house_interior_collision_count", 11)
     return assets_ok and _house_interior_collision_ready and _house_interior.get_child_count() >= 15
 
 
@@ -1124,9 +1123,9 @@ func _find_animation_clip(player: AnimationPlayer, target_name: String) -> Strin
 
 
 func _create_villager() -> bool:
-    var packed := load("res://Assets/Villagers/Casual_Female.gltf") as PackedScene
+    var packed := load("res://Assets/Villagers/Elf_Toymaker_Rigged.glb") as PackedScene
     if packed == null:
-        push_error("The downloaded Quaternius animated resident model could not be loaded.")
+        push_error("The downloaded high-detail Grab3D Elf Toymaker resident could not be loaded.")
         return false
     _villager = Node3D.new()
     _villager.name = "Villager"
@@ -1134,10 +1133,10 @@ func _create_villager() -> bool:
     var model := packed.instantiate() as Node3D
     if model == null:
         return false
-    model.name = "Quaternius_Animated_Resident"
+    model.name = "Grab3D_High_Detail_Elf_Toymaker"
+    model.scale = Vector3.ONE * 1.20
     _villager.add_child(model)
-    # Quaternius GLTF characters are authored facing +Z; Godot look_at()
-    # points the parent node's -Z axis toward the movement direction.
+    # The downloaded GLB uses +Z as its forward axis; compensate for Godot's -Z look_at basis.
     model.rotation.y = PI
 
     _villager_animation = _find_villager_animation_player(model)
@@ -1145,10 +1144,10 @@ func _create_villager() -> bool:
         push_error("The imported Quaternius resident contains no AnimationPlayer.")
         return false
     _villager_animation.name = "VillagerAnimation"
-    var walk_clip := _find_animation_clip(_villager_animation, "Walk")
-    var idle_clip := _find_animation_clip(_villager_animation, "Idle")
-    if walk_clip.is_empty() or idle_clip.is_empty():
-        push_error("The Quaternius resident is missing Idle or Walk animations.")
+    var walk_clip := _find_animation_clip(_villager_animation, "walk")
+    var run_clip := _find_animation_clip(_villager_animation, "run")
+    if walk_clip.is_empty() or run_clip.is_empty():
+        push_error("The Grab3D resident is missing its verified Walk or Run animation.")
         return false
 
     _villager_targets = [
@@ -1168,24 +1167,26 @@ func _create_villager() -> bool:
     _villager.global_position = _villager_targets[0]
     _villager.visible = true
     _villager_wait = 1.5
-    _villager_animation.play(idle_clip)
+    _villager_animation.play(walk_clip)
+    _villager_animation.seek(0.0, true)
+    _villager_animation.pause()
     set_meta("villager_model_from_internet", true)
     set_meta("villager_walk_animation_loaded", true)
+    set_meta("villager_run_animation_loaded", true)
+    set_meta("villager_model_high_detail", true)
     return _villager_targets.size() >= 8
 
 
 func _update_villager(delta: float) -> void:
     if not is_instance_valid(_villager) or not is_instance_valid(_villager_animation) or _villager_targets.is_empty():
         return
-    var list := _villager_animation.get_animation_list()
-    var walk_clip := _find_animation_clip(_villager_animation, "Walk")
-    var idle_clip := _find_animation_clip(_villager_animation, "Idle")
+    var walk_clip := _find_animation_clip(_villager_animation, "walk")
     if _villager_wait > 0.0:
         _villager_wait = maxf(0.0, _villager_wait - delta)
         if _villager_wait <= 0.0:
             _villager_animation.play(walk_clip)
         return
-    if list.is_empty() or walk_clip.is_empty() or idle_clip.is_empty():
+    if walk_clip.is_empty():
         return
 
     var target := _villager_targets[_villager_target_index]
@@ -1194,14 +1195,16 @@ func _update_villager(delta: float) -> void:
     if offset.length() <= 0.22:
         _villager_target_index = (_villager_target_index + 1) % _villager_targets.size()
         _villager_wait = 2.5 if _villager_target_index in [0, 4, 8] else 0.45
-        _villager_animation.play(idle_clip)
+        _villager_animation.play(walk_clip)
+        _villager_animation.seek(0.0, true)
+        _villager_animation.pause()
         return
 
     var local_position := _house_interior.to_local(_villager.global_position)
     var local_target := _house_interior.to_local(target)
     var going_out := local_target.z < -5.8 and local_position.z > -5.8
     var going_in := local_target.z > -5.8 and local_position.z < -5.8
-    var aligned_with_door := absf(local_position.x) < 1.65 and absf(local_target.x) < 1.65
+    var aligned_with_door := absf(local_position.x) < 0.70 and absf(local_target.x) < 0.70
     if aligned_with_door and (going_out or going_in) and not _house_door_open:
         _set_house_door_open(true)
 
