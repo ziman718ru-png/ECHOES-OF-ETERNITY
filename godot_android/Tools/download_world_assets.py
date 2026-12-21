@@ -232,7 +232,16 @@ def write_credits() -> None:
         "Source: https://ambientcg.com/view?id=Grass001\n\n"
         "Village house: Quaternius Fantasy House.\n"
         "License: CC0 1.0 Universal.\n"
-        "Source: https://poly.pizza/m/dcPho4SUA3\n",
+        "Source: https://poly.pizza/m/dcPho4SUA3\\n\\n"
+        "Furniture and working door: Quaternius Ultimate House Interior Pack.\\n"
+        "License: CC0 1.0 Universal.\\n"
+        "Source: https://quaternius.com/packs/ultimatehomeinterior.html\\n\\n"
+        "Resident with Idle/Walk animations: Quaternius Ultimate Animated Character Pack.\\n"
+        "License: CC0 1.0 Universal.\\n"
+        "Source: https://quaternius.com/packs/ultimatedanimatedcharacter.html\\n\\n"
+        "Interior PBR maps: ambientCG WoodFloor001 and Plaster007.\\n"
+        "License: CC0 1.0 Universal.\\n"
+        "Sources: https://ambientcg.com/view?id=WoodFloor001 ; https://ambientcg.com/view?id=Plaster007\\n",
         encoding="utf-8",
     )
 
