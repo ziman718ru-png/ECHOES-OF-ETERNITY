@@ -5,14 +5,9 @@ const WORLD_HALF := WORLD_SIZE * 0.5
 const CREEK_CENTER := Vector2(0.0, -10.0)
 const CREEK_PATCH_SIZE := 9.0
 const HOUSE_POSITION := Vector3(23.0, 0.0, -28.0)
-const HOUSE_LOD_PATHS := [
-    "res://Assets/World/timber_framed_house_lod0.glb",
-    "res://Assets/World/timber_framed_house_lod1.glb",
-    "res://Assets/World/timber_framed_house_lod2.glb"
-]
-const HOUSE_SCALE := 0.76
-const HOUSE_LOD_NEAR_END := 28.0
-const HOUSE_LOD_MID_END := 48.0
+const HOUSE_PATH := "res://Assets/World/quaternius_fantasy_house.glb"
+const HOUSE_SCALE := 3.0
+const HOUSE_LOD_NEAR_END := 42.0
 const HOUSE_LOD_FAR_END := 88.0
 const TREE_NEAR_LOD_END := 34.0
 const TREE_FAR_LOD_END := 88.0
@@ -38,7 +33,8 @@ var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
 var _camera: Camera3D
 var _house_instance: Node3D
-var _house_door: Node3D
+var _far_house_mesh: ArrayMesh
+var _far_house_material: StandardMaterial3D
 var _far_tree_mesh: ArrayMesh
 var _far_tree_material: StandardMaterial3D
 var _mobile_move := Vector2.ZERO
@@ -71,16 +67,12 @@ func _ready() -> void:
     set_meta("world_size_m", WORLD_SIZE)
     set_meta("creek_patch_size_m", CREEK_PATCH_SIZE)
     set_meta("creek_center_distance_m", CREEK_CENTER.length())
-    set_meta("house_lod_levels", HOUSE_LOD_PATHS.size())
+    set_meta("house_lod_levels", 2)
     set_meta("tree_far_lod_count", _tree_count)
     set_meta("tree_near_lod_end_m", TREE_NEAR_LOD_END)
     set_meta("tree_far_lod_end_m", TREE_FAR_LOD_END)
     if not world_ready:
         push_error("KINGDOMS world construction did not pass its asset checks.")
-
-
-func _process(delta: float) -> void:
-    _update_house_door(delta)
 
 
 func _physics_process(delta: float) -> void:
@@ -352,69 +344,114 @@ void fragment() {
 
 
 func _build_house() -> bool:
+    var packed := load(HOUSE_PATH) as PackedScene
+    if packed == null:
+        push_error("The CC0 Quaternius wooden house could not be loaded.")
+        return false
+
     _house_instance = Node3D.new()
     _house_instance.name = "VillageHouse"
     _house_instance.position = HOUSE_POSITION
-    _house_instance.scale = Vector3(HOUSE_SCALE, HOUSE_SCALE, HOUSE_SCALE)
+    _house_instance.scale = Vector3.ONE * HOUSE_SCALE
     add_child(_house_instance)
-
-    var lod_ends := [HOUSE_LOD_NEAR_END, HOUSE_LOD_MID_END, HOUSE_LOD_FAR_END]
-    for lod_index in range(HOUSE_LOD_PATHS.size()):
-        var packed := load(HOUSE_LOD_PATHS[lod_index]) as PackedScene
-        if packed == null:
-            push_error("The CC0 timber-framed house LOD%d could not be loaded." % lod_index)
-            return false
-        var lod_root := packed.instantiate() as Node3D
-        if lod_root == null:
-            return false
-        lod_root.name = "House_LOD%d" % lod_index
-        _house_instance.add_child(lod_root)
-        var range_begin := 0.0 if lod_index == 0 else lod_ends[lod_index - 1]
-        _set_mesh_visibility_range(lod_root, range_begin, lod_ends[lod_index])
-        if lod_index == 0:
-            _house_door = _find_node_by_name(lod_root, "door") as Node3D
-
     _house_instance.look_at(Vector3.ZERO, Vector3.UP, true)
+
+    var near_model := packed.instantiate() as Node3D
+    if near_model == null:
+        return false
+    near_model.name = "House_NearLOD"
+    _house_instance.add_child(near_model)
+    _set_mesh_visibility_range(near_model, 0.0, HOUSE_LOD_NEAR_END)
+
+    var far_model := MeshInstance3D.new()
+    far_model.name = "House_FarLOD"
+    far_model.mesh = _get_far_house_mesh()
+    far_model.material_override = _get_far_house_material()
+    far_model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    far_model.visibility_range_begin = HOUSE_LOD_NEAR_END
+    far_model.visibility_range_end = HOUSE_LOD_FAR_END
+    far_model.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+    _house_instance.add_child(far_model)
+
     var body := StaticBody3D.new()
     body.name = "HouseHitbox"
-    body.position = Vector3(0.0, 5.2, 0.0)
+    body.position = Vector3(0.0, 1.35, 0.0)
     body.collision_layer = 1
     body.collision_mask = 0
     var collision := CollisionShape3D.new()
     var box := BoxShape3D.new()
-    box.size = Vector3(13.0, 10.4, 7.5)
+    box.size = Vector3(3.3, 2.7, 3.3)
     collision.shape = box
     body.add_child(collision)
     _house_instance.add_child(body)
-    return is_instance_valid(_house_door)
+    return true
 
 
-func _update_house_door(delta: float) -> void:
-    if not is_instance_valid(_house_door) or not is_instance_valid(_player) or not is_instance_valid(_house_instance):
-        return
-    var distance_to_house := _player.global_position.distance_to(_house_instance.global_position)
-    var target_angle := 1.12 if distance_to_house < 6.0 else 0.0
-    _house_door.rotation.y = move_toward(_house_door.rotation.y, target_angle, delta * 1.7)
+func _get_far_house_mesh() -> ArrayMesh:
+    if _far_house_mesh != null:
+        return _far_house_mesh
+    var surface := SurfaceTool.new()
+    surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+    _add_box_geometry(surface, Vector3(0.0, 1.12, 0.0), Vector3(3.2, 1.9, 3.0), Color(0.78, 0.72, 0.57))
+    _add_box_geometry(surface, Vector3(0.0, 0.20, 0.0), Vector3(3.4, 0.40, 3.2), Color(0.42, 0.44, 0.44))
+
+    for x in [-1.42, 1.42]:
+        for z in [-1.32, 1.32]:
+            _add_box_geometry(surface, Vector3(x, 1.12, z), Vector3(0.14, 1.95, 0.14), Color(0.25, 0.16, 0.10))
+
+    var front_left := Vector3(-1.82, 2.02, -1.72)
+    var front_right := Vector3(1.82, 2.02, -1.72)
+    var back_left := Vector3(-1.82, 2.02, 1.72)
+    var back_right := Vector3(1.82, 2.02, 1.72)
+    var front_peak := Vector3(0.0, 3.18, -1.72)
+    var back_peak := Vector3(0.0, 3.18, 1.72)
+    var roof_color := Color(0.20, 0.34, 0.40)
+    _add_tree_triangle(surface, front_left, front_peak, back_peak, roof_color)
+    _add_tree_triangle(surface, front_left, back_peak, back_left, roof_color)
+    _add_tree_triangle(surface, front_peak, front_right, back_right, roof_color)
+    _add_tree_triangle(surface, front_peak, back_right, back_peak, roof_color)
+    _add_tree_triangle(surface, front_left, front_right, front_peak, Color(0.75, 0.69, 0.55))
+    _add_tree_triangle(surface, back_left, back_peak, back_right, Color(0.75, 0.69, 0.55))
+
+    _add_box_geometry(surface, Vector3(0.0, 0.78, -1.54), Vector3(0.54, 1.25, 0.08), Color(0.22, 0.13, 0.08))
+    surface.generate_normals()
+    _far_house_mesh = surface.commit()
+    return _far_house_mesh
 
 
-func _find_node_by_name(root: Node, target_name: String) -> Node:
-    if root.name == target_name:
-        return root
-    for child in root.get_children():
-        var result := _find_node_by_name(child, target_name)
-        if result != null:
-            return result
-    return null
+func _add_box_geometry(surface: SurfaceTool, center: Vector3, dimensions: Vector3, color: Color) -> void:
+    var h := dimensions * 0.5
+    var p000 := center + Vector3(-h.x, -h.y, -h.z)
+    var p001 := center + Vector3(-h.x, -h.y, h.z)
+    var p010 := center + Vector3(-h.x, h.y, -h.z)
+    var p011 := center + Vector3(-h.x, h.y, h.z)
+    var p100 := center + Vector3(h.x, -h.y, -h.z)
+    var p101 := center + Vector3(h.x, -h.y, h.z)
+    var p110 := center + Vector3(h.x, h.y, -h.z)
+    var p111 := center + Vector3(h.x, h.y, h.z)
+    _add_tree_triangle(surface, p000, p100, p110, color)
+    _add_tree_triangle(surface, p000, p110, p010, color)
+    _add_tree_triangle(surface, p101, p001, p011, color)
+    _add_tree_triangle(surface, p101, p011, p111, color)
+    _add_tree_triangle(surface, p001, p000, p010, color)
+    _add_tree_triangle(surface, p001, p010, p011, color)
+    _add_tree_triangle(surface, p100, p101, p111, color)
+    _add_tree_triangle(surface, p100, p111, p110, color)
+    _add_tree_triangle(surface, p010, p110, p111, color)
+    _add_tree_triangle(surface, p010, p111, p011, color)
+    _add_tree_triangle(surface, p001, p101, p100, color)
+    _add_tree_triangle(surface, p001, p100, p000, color)
 
 
-func _set_mesh_visibility_range(root: Node, range_begin: float, range_end: float) -> void:
-    var mesh_nodes: Array[MeshInstance3D] = []
-    _collect_mesh_instances(root, mesh_nodes)
-    for mesh_instance in mesh_nodes:
-        mesh_instance.visibility_range_begin = range_begin
-        mesh_instance.visibility_range_end = range_end
-        mesh_instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-
+func _get_far_house_material() -> StandardMaterial3D:
+    if _far_house_material != null:
+        return _far_house_material
+    _far_house_material = StandardMaterial3D.new()
+    _far_house_material.vertex_color_use_as_albedo = true
+    _far_house_material.roughness = 1.0
+    _far_house_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+    return _far_house_material
 
 func _build_forest() -> void:
     var tree_scenes: Array[PackedScene] = []
