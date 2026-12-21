@@ -85,11 +85,21 @@ func _ready() -> void:
 		world_valid = world_valid and world_instance.find_child("VillageHouse", true, false) != null
 		world_valid = world_valid and world_instance.find_child("House_NearLOD", true, false) != null
 		world_valid = world_valid and world_instance.find_child("HouseInterior", true, false) != null
+		world_valid = world_valid and world_instance.find_child("HouseDoorPivot", true, false) != null
+		world_valid = world_valid and world_instance.find_child("DoorMovingCollider", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Bed_Single", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Bookshelf", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Couch_Medium1", true, false) != null
 		world_valid = world_valid and world_instance.find_child("HouseHitbox_LeftWall", true, false) != null
 		world_valid = world_valid and world_instance.find_child("HouseHitbox_FrontLeft", true, false) != null
 		world_valid = world_valid and world_instance.find_child("Tree_DetailedModel", true, false) != null
 		world_valid = world_valid and world_instance.find_child("Villager", true, false) != null
 		world_valid = world_valid and world_instance.find_child("VillagerAnimation", true, false) != null
+		world_valid = world_valid and world_instance.find_child("Quaternius_Animated_Resident", true, false) != null
+		world_valid = world_valid and bool(world_instance.get_meta("house_entry_same_world", false))
+		world_valid = world_valid and bool(world_instance.get_meta("house_assets_from_internet", false))
+		world_valid = world_valid and bool(world_instance.get_meta("villager_model_from_internet", false))
+		world_valid = world_valid and bool(world_instance.get_meta("villager_walk_animation_loaded", false))
 		world_valid = world_valid and int(world_instance.get_meta("house_lod_levels", 0)) == 1
 		world_valid = world_valid and int(world_instance.get_meta("tree_far_lod_count", 0)) >= 20
 		world_valid = world_valid and bool(world_instance.get_meta("house_entry_ready", false))
