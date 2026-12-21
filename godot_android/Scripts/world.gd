@@ -421,6 +421,11 @@ func _build_house() -> bool:
     if _house_exterior == null:
         return false
     _house_exterior.name = "House_NearLOD"
+    # The source GLB has an off-centre origin: after import scaling its
+    # footprint is Z=0..10.72 m and its base extends to Y=-4.45 m.
+    # Re-centre the visible model so it aligns with the measured hitboxes,
+    # interior room and single entrance.
+    _house_exterior.position = Vector3(0.0, 1.35, -1.80)
     _house_instance.add_child(_house_exterior)
     _set_mesh_visibility_range(_house_exterior, 0.0, 0.0)
 
