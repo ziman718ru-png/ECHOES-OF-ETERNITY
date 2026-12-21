@@ -971,8 +971,8 @@ void fragment() {
         base_color *= texture(albedo_texture, UV);
     }
     base_color *= COLOR;
-    # Keep the original material texture and color at every distance.
-    # Distant mip selection is left to the renderer; no gray or untextured proxy mesh.
+    // Keep the original material texture and color at every distance.
+    // Distant mip selection is left to the renderer; no gray or untextured proxy mesh.
     ALBEDO = base_color.rgb;
     ALPHA = base_color.a;
     ALPHA_SCISSOR_THRESHOLD = 0.32;
