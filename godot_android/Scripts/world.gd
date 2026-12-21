@@ -28,7 +28,6 @@ const GRAVITY := 22.0
 const DISTANCE_LOD_STEP := 100.0
 const TEXTURE_DETAIL_LOSS_PER_STEP := 0.35
 const GEOMETRY_DETAIL_LOSS_PER_STEP := 0.20
-const HOUSE_INTERIOR_ORIGIN := Vector3(210.0, 0.0, 210.0)
 
 var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
@@ -48,6 +47,11 @@ var _house_ready := false
 var _tree_count := 0
 var _grass_count := 0
 var _house_interior: Node3D
+var _house_exterior: Node3D
+var _house_collision_root: Node3D
+var _house_door_pivot: Node3D
+var _house_door_open := false
+var _house_door_tween: Tween
 var _inside_house := false
 var _interact_prompt: Label
 var _interact_button: Button
@@ -55,7 +59,7 @@ var _villager: Node3D
 var _villager_animation: AnimationPlayer
 var _villager_targets: Array[Vector3] = []
 var _villager_target_index := 0
-var _villager_wait := 4.0
+var _villager_wait := 2.0
 var _tree_shadow_meshes: Array[MeshInstance3D] = []
 var _house_shadow_meshes: Array[MeshInstance3D] = []
 var _shadow_refresh_timer := 0.0
@@ -97,6 +101,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+    _update_house_zone()
     _update_interaction_prompt()
     _update_villager(delta)
     _shadow_refresh_timer += delta
@@ -150,7 +155,7 @@ func _input(event: InputEvent) -> void:
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
             get_viewport().set_input_as_handled()
             return
-        elif key_event.keycode == KEY_E:
+        elif key_event.keycode == KEY_F:
             _try_house_interaction()
             get_viewport().set_input_as_handled()
             return
@@ -189,7 +194,7 @@ func _register_controls() -> void:
     _register_key_action("move_back", KEY_S)
     _register_key_action("move_left", KEY_A)
     _register_key_action("move_right", KEY_D)
-    _register_key_action("interact", KEY_E)
+    _register_key_action("interact", KEY_F)
 
 
 func _register_key_action(action_name: String, physical_code: int) -> void:
@@ -406,29 +411,35 @@ func _build_house() -> bool:
     add_child(_house_instance)
     _house_instance.look_at(Vector3.ZERO, Vector3.UP, true)
 
-    var near_model := packed.instantiate() as Node3D
-    if near_model == null:
+    _house_exterior = packed.instantiate() as Node3D
+    if _house_exterior == null:
         return false
-    near_model.name = "House_NearLOD"
-    _house_instance.add_child(near_model)
-    _set_mesh_visibility_range(near_model, 0.0, 0.0)
+    _house_exterior.name = "House_NearLOD"
+    _house_instance.add_child(_house_exterior)
+    _set_mesh_visibility_range(_house_exterior, 0.0, 0.0)
 
-    var near_meshes: Array[MeshInstance3D] = []
-    _collect_mesh_instances(near_model, near_meshes)
-    for mesh_instance in near_meshes:
+    var exterior_meshes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(_house_exterior, exterior_meshes)
+    for mesh_instance in exterior_meshes:
         _house_shadow_meshes.append(mesh_instance)
         mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-    # Individual wall colliders leave the front doorway open and follow the same
-    # local transform/scale as the imported Quaternius house model.
-    _add_house_collision("HouseHitbox_LeftWall", Vector3(-1.04, 1.48, 0.0), Vector3(0.16, 2.96, 3.08))
-    _add_house_collision("HouseHitbox_RightWall", Vector3(1.04, 1.48, 0.0), Vector3(0.16, 2.96, 3.08))
-    _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 1.48, 1.52), Vector3(2.08, 2.96, 0.16))
-    _add_house_collision("HouseHitbox_FrontLeft", Vector3(-0.74, 1.48, -1.52), Vector3(0.60, 2.96, 0.16))
-    _add_house_collision("HouseHitbox_FrontRight", Vector3(0.74, 1.48, -1.52), Vector3(0.60, 2.96, 0.16))
-    _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 2.73, -1.52), Vector3(0.88, 0.46, 0.16))
-    _add_house_collision("HouseHitbox_Roof", Vector3(0.0, 3.00, 0.0), Vector3(2.12, 0.16, 3.16))
-    return true
+    # Inverse-scale the collider root so that the measurements below are metres.
+    # This keeps each wall collider aligned with the scaled Quaternius exterior.
+    _house_collision_root = Node3D.new()
+    _house_collision_root.name = "HouseCollisionRoot"
+    _house_collision_root.scale = Vector3(1.0 / HOUSE_SCALE.x, 1.0 / HOUSE_SCALE.y, 1.0 / HOUSE_SCALE.z)
+    _house_instance.add_child(_house_collision_root)
+
+    _add_house_collision("HouseHitbox_LeftWall", Vector3(-4.68, 4.44, 0.0), Vector3(0.72, 8.88, 9.24))
+    _add_house_collision("HouseHitbox_RightWall", Vector3(4.68, 4.44, 0.0), Vector3(0.72, 8.88, 9.24))
+    _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 4.44, 4.56), Vector3(9.36, 8.88, 0.48))
+    _add_house_collision("HouseHitbox_FrontLeft", Vector3(-3.33, 4.44, -4.56), Vector3(2.70, 8.88, 0.48))
+    _add_house_collision("HouseHitbox_FrontRight", Vector3(3.33, 4.44, -4.56), Vector3(2.70, 8.88, 0.48))
+    _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 8.19, -4.56), Vector3(3.96, 1.38, 0.48))
+
+    _build_house_door()
+    return is_instance_valid(_house_door_pivot)
 
 
 func _add_house_collision(hitbox_name: String, center: Vector3, dimensions: Vector3) -> void:
@@ -442,37 +453,76 @@ func _add_house_collision(hitbox_name: String, center: Vector3, dimensions: Vect
     box.size = dimensions
     collision.shape = box
     body.add_child(collision)
-    _house_instance.add_child(body)
+    _house_collision_root.add_child(body)
 
 
-func _get_house_texture_material() -> StandardMaterial3D:
-    if not is_instance_valid(_house_instance):
-        return null
-    var near_model := _house_instance.find_child("House_NearLOD", true, false)
-    if near_model == null:
-        return null
-    var mesh_nodes: Array[MeshInstance3D] = []
-    _collect_mesh_instances(near_model, mesh_nodes)
-    for mesh_instance in mesh_nodes:
-        if mesh_instance.mesh == null:
-            continue
-        for surface_index in range(mesh_instance.mesh.get_surface_count()):
-            var source_material := mesh_instance.get_active_material(surface_index) as BaseMaterial3D
-            if source_material != null and source_material.albedo_texture != null:
-                var material := StandardMaterial3D.new()
-                material.albedo_texture = source_material.albedo_texture
-                material.albedo_color = Color(0.96, 0.90, 0.78, 1.0)
-                material.roughness = 0.86
-                material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-                material.uv1_scale = Vector3(2.6, 2.6, 1.0)
-                return material
-    var fallback := StandardMaterial3D.new()
-    fallback.albedo_color = Color(0.34, 0.20, 0.12)
-    fallback.roughness = 0.9
-    return fallback
+func _build_house_door() -> void:
+    var door_root := Node3D.new()
+    door_root.name = "HouseDoorAssembly"
+    door_root.scale = Vector3(1.0 / HOUSE_SCALE.x, 1.0 / HOUSE_SCALE.y, 1.0 / HOUSE_SCALE.z)
+    _house_instance.add_child(door_root)
+
+    _house_door_pivot = Node3D.new()
+    _house_door_pivot.name = "HouseDoorPivot"
+    _house_door_pivot.position = Vector3(-1.98, 0.0, -4.56)
+    door_root.add_child(_house_door_pivot)
+
+    var door_scene := load("res://Assets/HouseInterior/Door_3.fbx") as PackedScene
+    if door_scene == null:
+        push_error("The downloaded Quaternius Door_3 model is missing.")
+        return
+    var door_model := door_scene.instantiate() as Node3D
+    if door_model == null:
+        return
+    door_model.name = "QuaterniusDoorModel"
+    door_model.position = Vector3(1.98, 0.0, 0.0)
+    door_model.scale = Vector3(1.8, 1.25, 1.0)
+    _house_door_pivot.add_child(door_model)
+
+    var door_body := StaticBody3D.new()
+    door_body.name = "DoorMovingCollider"
+    door_body.position = Vector3(1.98, 1.20, 0.0)
+    door_body.collision_layer = 1
+    door_body.collision_mask = 0
+    var door_collision := CollisionShape3D.new()
+    var door_shape := BoxShape3D.new()
+    door_shape.size = Vector3(3.90, 2.40, 0.18)
+    door_collision.shape = door_shape
+    door_body.add_child(door_collision)
+    _house_door_pivot.add_child(door_body)
 
 
-func _create_room_box(parent: Node3D, node_name: String, center: Vector3, dimensions: Vector3, material: Material, solid: bool = true) -> void:
+func _set_house_door_open(open: bool) -> void:
+    if not is_instance_valid(_house_door_pivot) or _house_door_open == open:
+        return
+    _house_door_open = open
+    if is_instance_valid(_house_door_tween):
+        _house_door_tween.kill()
+    _house_door_tween = create_tween()
+    _house_door_tween.set_trans(Tween.TRANS_CUBIC)
+    _house_door_tween.set_ease(Tween.EASE_IN_OUT)
+    var target_rotation := Vector3(0.0, deg_to_rad(-100.0) if open else 0.0, 0.0)
+    _house_door_tween.tween_property(_house_door_pivot, "rotation", target_rotation, 0.72)
+
+
+func _make_interior_pbr(prefix: String, uv_scale: Vector3) -> StandardMaterial3D:
+    var material := StandardMaterial3D.new()
+    material.albedo_texture = load("res://Assets/HouseInterior/interior_%s_color.jpg" % prefix) as Texture2D
+    material.normal_texture = load("res://Assets/HouseInterior/interior_%s_normal.jpg" % prefix) as Texture2D
+    material.normal_enabled = material.normal_texture != null
+    material.roughness_texture = load("res://Assets/HouseInterior/interior_%s_roughness.jpg" % prefix) as Texture2D
+    material.roughness = 0.92
+    var ao_path := "res://Assets/HouseInterior/interior_%s_ao.jpg" % prefix
+    if ResourceLoader.exists(ao_path):
+        material.ao_texture = load(ao_path) as Texture2D
+        material.ao_enabled = material.ao_texture != null
+    material.uv1_scale = uv_scale
+    material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+    material.cull_mode = BaseMaterial3D.CULL_DISABLED
+    return material
+
+
+func _create_room_box(parent: Node3D, node_name: String, center: Vector3, dimensions: Vector3, material: Material) -> MeshInstance3D:
     var visual := MeshInstance3D.new()
     visual.name = node_name
     var box_mesh := BoxMesh.new()
@@ -481,162 +531,132 @@ func _create_room_box(parent: Node3D, node_name: String, center: Vector3, dimens
     visual.position = center
     visual.material_override = material
     parent.add_child(visual)
+    return visual
 
-    if solid:
-        var body := StaticBody3D.new()
-        body.name = node_name + "_Collision"
-        body.position = center
-        body.collision_layer = 0
-        body.collision_mask = 0
-        var shape_node := CollisionShape3D.new()
-        var shape := BoxShape3D.new()
-        shape.size = dimensions
-        shape_node.shape = shape
-        body.add_child(shape_node)
-        parent.add_child(body)
+
+func _add_house_asset(parent: Node3D, node_name: String, resource_path: String, position: Vector3, rotation_degrees: Vector3, scale_value: Vector3 = Vector3.ONE) -> Node3D:
+    var packed := load(resource_path) as PackedScene
+    if packed == null:
+        push_warning("Missing downloaded Quaternius interior asset: %s" % resource_path)
+        return null
+    var instance := packed.instantiate() as Node3D
+    if instance == null:
+        return null
+    instance.name = node_name
+    instance.position = position
+    instance.rotation_degrees = rotation_degrees
+    instance.scale = scale_value
+    parent.add_child(instance)
+    var meshes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(instance, meshes)
+    for mesh_instance in meshes:
+        mesh_instance.visibility_range_begin = 0.0
+        mesh_instance.visibility_range_end = 0.0
+        mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    return instance
 
 
 func _build_house_interior() -> bool:
+    if not is_instance_valid(_house_instance):
+        return false
+
     _house_interior = Node3D.new()
     _house_interior.name = "HouseInterior"
-    _house_interior.position = HOUSE_INTERIOR_ORIGIN
+    # Attach the interior directly to the real house at precisely the same
+    # transform. No remote scene, no player position assignment, no teleport.
+    _house_interior.position = Vector3.ZERO
+    _house_interior.scale = Vector3(1.0 / HOUSE_SCALE.x, 1.0 / HOUSE_SCALE.y, 1.0 / HOUSE_SCALE.z)
     _house_interior.visible = false
-    add_child(_house_interior)
+    _house_instance.add_child(_house_interior)
 
-    var wood := _get_house_texture_material()
-    var plaster := StandardMaterial3D.new()
-    plaster.albedo_color = Color(0.72, 0.62, 0.45)
-    plaster.roughness = 0.94
-    var dark_wood := StandardMaterial3D.new()
-    dark_wood.albedo_color = Color(0.23, 0.13, 0.075)
-    dark_wood.roughness = 0.88
-    var linen := StandardMaterial3D.new()
-    linen.albedo_color = Color(0.82, 0.79, 0.67)
-    linen.roughness = 1.0
-    var stone := StandardMaterial3D.new()
-    stone.albedo_color = Color(0.28, 0.31, 0.29)
-    stone.roughness = 1.0
-    var glass := StandardMaterial3D.new()
-    glass.albedo_color = Color(0.28, 0.57, 0.66, 0.72)
-    glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    glass.roughness = 0.2
+    var wood_material := _make_interior_pbr("wood", Vector3(3.0, 3.0, 1.0))
+    var wall_material := _make_interior_pbr("wall", Vector3(2.1, 2.1, 1.0))
+    if wood_material.albedo_texture == null or wall_material.albedo_texture == null:
+        push_error("AmbientCG interior PBR texture maps did not load.")
+        return false
 
-    # A separate, fully walkable interior instance prevents the exterior shell
-    # from clipping the first-person camera. Textures are reused from the
-    # embedded CC0 Quaternius house material, with mipmaps enabled.
-    _create_room_box(_house_interior, "InteriorWoodFloor", Vector3(0.0, -0.12, 0.0), Vector3(6.8, 0.22, 6.8), wood)
-    _create_room_box(_house_interior, "InteriorRearWall", Vector3(0.0, 1.52, 3.34), Vector3(6.8, 3.04, 0.18), plaster)
-    _create_room_box(_house_interior, "InteriorLeftWall", Vector3(-3.34, 1.52, 0.0), Vector3(0.18, 3.04, 6.8), plaster)
-    _create_room_box(_house_interior, "InteriorRightWall", Vector3(3.34, 1.52, 0.0), Vector3(0.18, 3.04, 6.8), plaster)
-    _create_room_box(_house_interior, "InteriorFrontWallLeft", Vector3(-2.20, 1.52, -3.34), Vector3(2.28, 3.04, 0.18), plaster)
-    _create_room_box(_house_interior, "InteriorFrontWallRight", Vector3(2.20, 1.52, -3.34), Vector3(2.28, 3.04, 0.18), plaster)
+    _create_room_box(_house_interior, "InteriorWoodFloor", Vector3(0.0, -0.02, -0.08), Vector3(8.95, 0.16, 8.15), wood_material)
+    _create_room_box(_house_interior, "InteriorBackWall", Vector3(0.0, 2.43, 4.00), Vector3(8.95, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorLeftWall", Vector3(-4.38, 2.43, -0.08), Vector3(0.18, 4.86, 8.15), wall_material)
+    _create_room_box(_house_interior, "InteriorRightWall", Vector3(4.38, 2.43, -0.08), Vector3(0.18, 4.86, 8.15), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontWallLeft", Vector3(-3.33, 2.43, -4.10), Vector3(2.10, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontWallRight", Vector3(3.33, 2.43, -4.10), Vector3(2.10, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontLintel", Vector3(0.0, 2.55, -4.10), Vector3(4.35, 0.70, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorCeiling", Vector3(0.0, 4.95, -0.08), Vector3(8.95, 0.18, 8.15), wall_material)
 
-    # Door frame, timber beams and skirting.
-    _create_room_box(_house_interior, "DoorFrameLeft", Vector3(-0.62, 1.05, -3.23), Vector3(0.16, 2.10, 0.20), dark_wood, false)
-    _create_room_box(_house_interior, "DoorFrameRight", Vector3(0.62, 1.05, -3.23), Vector3(0.16, 2.10, 0.20), dark_wood, false)
-    _create_room_box(_house_interior, "DoorFrameTop", Vector3(0.0, 2.12, -3.23), Vector3(1.40, 0.16, 0.20), dark_wood, false)
-    for beam_index in range(4):
-        _create_room_box(_house_interior, "RoofBeam_%d" % beam_index, Vector3(-2.6 + beam_index * 1.72, 2.94, 0.0), Vector3(0.16, 0.18, 6.3), dark_wood, false)
-    for side in [-1.0, 1.0]:
-        _create_room_box(_house_interior, "WindowGlass_%s" % str(side), Vector3(side * 3.22, 1.82, 0.55), Vector3(0.035, 0.92, 1.30), glass, false)
-        _create_room_box(_house_interior, "WindowSill_%s" % str(side), Vector3(side * 3.17, 1.30, 0.55), Vector3(0.22, 0.12, 1.52), dark_wood, false)
-
-    # Furnished bed, table, chairs, storage shelf and a compact hearth.
-    _create_room_box(_house_interior, "BedFrame", Vector3(2.05, 0.30, 1.55), Vector3(1.65, 0.52, 2.25), dark_wood, true)
-    _create_room_box(_house_interior, "BedMattress", Vector3(2.05, 0.64, 1.55), Vector3(1.52, 0.20, 2.08), linen, false)
-    _create_room_box(_house_interior, "BedPillow", Vector3(2.05, 0.79, 0.72), Vector3(0.72, 0.12, 0.42), linen, false)
-    _create_room_box(_house_interior, "TableTop", Vector3(-1.45, 0.93, 0.78), Vector3(1.65, 0.16, 1.15), wood, true)
-    for x in [-2.12, -0.78]:
-        for z in [0.30, 1.26]:
-            _create_room_box(_house_interior, "TableLeg", Vector3(x, 0.43, z), Vector3(0.13, 0.88, 0.13), dark_wood, false)
-    _create_room_box(_house_interior, "ChairSeat", Vector3(-1.45, 0.49, -0.12), Vector3(0.74, 0.14, 0.72), dark_wood, true)
-    _create_room_box(_house_interior, "ChairBack", Vector3(-1.45, 0.94, 0.22), Vector3(0.74, 0.86, 0.12), wood, false)
-    _create_room_box(_house_interior, "StorageShelf", Vector3(-2.58, 1.03, 2.10), Vector3(0.42, 2.04, 1.25), dark_wood, true)
-    _create_room_box(_house_interior, "FireplaceStone", Vector3(2.38, 0.70, -1.80), Vector3(1.24, 1.40, 0.62), stone, true)
-    _create_room_box(_house_interior, "FireplaceOpening", Vector3(2.38, 0.58, -1.46), Vector3(0.64, 0.78, 0.07), dark_wood, false)
+    # Real downloadable Quaternius furniture (CC0), not procedural placeholder boxes.
+    var assets_ok := true
+    assets_ok = _add_house_asset(_house_interior, "Bed_Single", "res://Assets/HouseInterior/Bed_Single.fbx", Vector3(-2.70, 0.0, 2.05), Vector3(0.0, deg_to_rad(90.0), 0.0), Vector3.ONE * 1.45) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Bookshelf", "res://Assets/HouseInterior/Bookshelf.fbx", Vector3(3.82, 0.0, 2.55), Vector3.ZERO, Vector3.ONE * 1.35) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Chair_2_A", "res://Assets/HouseInterior/Chair_2.fbx", Vector3(-0.75, 0.0, -0.15), Vector3.ZERO, Vector3.ONE * 1.3) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Chair_2_B", "res://Assets/HouseInterior/Chair_2.fbx", Vector3(0.85, 0.0, -0.15), Vector3.ZERO, Vector3.ONE * 1.3) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Couch_Medium1", "res://Assets/HouseInterior/Couch_Medium1.fbx", Vector3(2.35, 0.0, -1.45), Vector3(0.0, deg_to_rad(90.0), 0.0), Vector3.ONE * 1.4) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Fireplace", "res://Assets/HouseInterior/Fireplace.fbx", Vector3(-3.85, 0.0, -2.15), Vector3(0.0, deg_to_rad(90.0), 0.0), Vector3.ONE * 1.35) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Kitchen_Fridge", "res://Assets/HouseInterior/Kitchen_Fridge.fbx", Vector3(3.82, 0.0, 0.45), Vector3.ZERO, Vector3.ONE * 1.4) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Kitchen_Oven", "res://Assets/HouseInterior/Kitchen_Oven.fbx", Vector3(3.82, 0.0, -1.15), Vector3.ZERO, Vector3.ONE * 1.4) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Table_RoundLarge", "res://Assets/HouseInterior/Table_RoundLarge.fbx", Vector3(0.15, 0.0, 1.0), Vector3.ZERO, Vector3.ONE * 1.35) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Houseplant_3", "res://Assets/HouseInterior/Houseplant_3.fbx", Vector3(-3.82, 0.0, 2.7), Vector3.ZERO, Vector3.ONE * 1.4) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Window_Round1_Left", "res://Assets/HouseInterior/Window_Round1.fbx", Vector3(-4.27, 2.3, 0.55), Vector3(0.0, deg_to_rad(90.0), 0.0), Vector3.ONE * 1.2) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Window_Round1_Right", "res://Assets/HouseInterior/Window_Round1.fbx", Vector3(4.27, 2.3, 0.55), Vector3(0.0, deg_to_rad(-90.0), 0.0), Vector3.ONE * 1.2) != null and assets_ok
+    assets_ok = _add_house_asset(_house_interior, "Light_Chandelier", "res://Assets/HouseInterior/Light_Chandelier.fbx", Vector3(0.0, 4.2, -0.2), Vector3.ZERO, Vector3.ONE * 1.5) != null and assets_ok
 
     var hearth_light := OmniLight3D.new()
-    hearth_light.name = "HearthGlow"
-    hearth_light.position = Vector3(2.38, 0.95, -1.15)
-    hearth_light.light_color = Color(1.0, 0.47, 0.18)
-    hearth_light.light_energy = 1.35
+    hearth_light.name = "InteriorFirelight"
+    hearth_light.position = Vector3(-3.55, 1.55, -2.0)
+    hearth_light.light_color = Color(1.0, 0.48, 0.22)
+    hearth_light.light_energy = 1.3
     hearth_light.omni_range = 5.0
     hearth_light.shadow_enabled = not OS.has_feature("mobile")
     _house_interior.add_child(hearth_light)
 
-    var ceiling_light := OmniLight3D.new()
-    ceiling_light.name = "WarmCeilingLight"
-    ceiling_light.position = Vector3(0.0, 2.55, 0.0)
-    ceiling_light.light_color = Color(1.0, 0.78, 0.49)
-    ceiling_light.light_energy = 0.85
-    ceiling_light.omni_range = 6.0
-    ceiling_light.shadow_enabled = false
-    _house_interior.add_child(ceiling_light)
+    var room_light := OmniLight3D.new()
+    room_light.name = "InteriorAmbientLight"
+    room_light.position = Vector3(0.0, 3.9, 0.0)
+    room_light.light_color = Color(1.0, 0.84, 0.66)
+    room_light.light_energy = 1.0
+    room_light.omni_range = 8.0
+    room_light.shadow_enabled = false
+    _house_interior.add_child(room_light)
 
-    return _house_interior.get_child_count() >= 30
+    set_meta("house_entry_same_world", true)
+    set_meta("house_assets_from_internet", assets_ok)
+    return assets_ok and _house_interior.get_child_count() >= 20
 
 
-func _set_interior_collision_enabled(enabled: bool) -> void:
-    if not is_instance_valid(_house_interior):
+func _update_house_zone() -> void:
+    if not is_instance_valid(_house_interior) or not is_instance_valid(_house_exterior) or not is_instance_valid(_player):
         return
-    var bodies: Array[StaticBody3D] = []
-    _collect_static_bodies(_house_interior, bodies)
-    for body in bodies:
-        body.collision_layer = 1 if enabled else 0
-        body.collision_mask = 0
-
-
-func _collect_static_bodies(root: Node, result: Array[StaticBody3D]) -> void:
-    if root is StaticBody3D:
-        result.append(root as StaticBody3D)
-    for child in root.get_children():
-        _collect_static_bodies(child, result)
+    var local_position := _house_interior.to_local(_player.global_position)
+    var inside_now := absf(local_position.x) < 4.25 and local_position.y > -0.5 and local_position.y < 4.8 and local_position.z > -4.35 and local_position.z < 3.95
+    if inside_now == _inside_house:
+        return
+    _inside_house = inside_now
+    _house_exterior.visible = not inside_now
+    _house_interior.visible = inside_now
+    if _house_door_open:
+        _set_house_door_open(false)
 
 
 func _try_house_interaction() -> void:
-    if not is_instance_valid(_player) or not is_instance_valid(_house_instance):
+    if not is_instance_valid(_player) or not is_instance_valid(_house_interior) or not is_instance_valid(_house_door_pivot):
         return
-    if _inside_house:
-        var exit_position := HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.0, -2.55)
-        if _player.global_position.distance_to(exit_position) <= 2.5:
-            _inside_house = false
-            _set_interior_collision_enabled(false)
-            _house_interior.visible = false
-            _player.velocity = Vector3.ZERO
-            _player.global_position = _house_instance.to_global(Vector3(0.0, 0.05, -2.55))
-            _player.rotation.y = 0.0
-            if not OS.has_feature("mobile") and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and not _is_paused:
-                Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-    else:
-        var door_position := _house_instance.to_global(Vector3(0.0, 0.05, -2.45))
-        if _player.global_position.distance_to(door_position) <= 3.2:
-            _inside_house = true
-            _house_interior.visible = true
-            _set_interior_collision_enabled(true)
-            _player.velocity = Vector3.ZERO
-            _player.global_position = HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.05, 0.0)
-            _player.rotation.y = 0.0
-            _camera.rotation.x = 0.0
+    var door_position := _house_interior.to_global(Vector3(0.0, 1.05, -4.56))
+    if _player.global_position.distance_to(door_position) > 3.0:
+        return
+    _set_house_door_open(not _house_door_open)
 
 
 func _update_interaction_prompt() -> void:
-    if not is_instance_valid(_interact_prompt) or not is_instance_valid(_player):
+    if not is_instance_valid(_interact_prompt) or not is_instance_valid(_player) or not is_instance_valid(_house_interior):
         return
-    var can_interact := false
-    var caption := ""
-    if _inside_house:
-        var exit_position := HOUSE_INTERIOR_ORIGIN + Vector3(0.0, 0.0, -2.55)
-        can_interact = _player.global_position.distance_to(exit_position) <= 2.5
-        caption = "E — выйти на улицу"
-    elif is_instance_valid(_house_instance):
-        var door_position := _house_instance.to_global(Vector3(0.0, 0.05, -2.45))
-        can_interact = _player.global_position.distance_to(door_position) <= 3.2
-        caption = "E — войти в дом"
+    var door_position := _house_interior.to_global(Vector3(0.0, 1.05, -4.56))
+    var can_interact := _player.global_position.distance_to(door_position) <= 3.0
     _interact_prompt.visible = can_interact
-    _interact_prompt.text = caption
+    if can_interact:
+        _interact_prompt.text = "F — закрыть дверь" if _house_door_open else "F — открыть дверь"
     if is_instance_valid(_interact_button):
         _interact_button.visible = can_interact
-        _interact_button.text = "ВЫЙТИ" if _inside_house else "ВОЙТИ"
+        _interact_button.text = "ДВЕРЬ"
 
 
 func _get_far_house_mesh() -> ArrayMesh:
@@ -1018,164 +1038,106 @@ func _collect_mesh_instances(node: Node, result: Array[MeshInstance3D]) -> void:
         _collect_mesh_instances(child, result)
 
 
+func _find_villager_animation_player(root: Node) -> AnimationPlayer:
+    if root is AnimationPlayer:
+        return root as AnimationPlayer
+    for child in root.get_children():
+        var found := _find_villager_animation_player(child)
+        if found != null:
+            return found
+    return null
+
+
+func _find_animation_clip(player: AnimationPlayer, target_name: String) -> String:
+    for animation_name in player.get_animation_list():
+        if String(animation_name).to_lower().ends_with(target_name.to_lower()):
+            return String(animation_name)
+    return ""
+
+
 func _create_villager() -> bool:
+    var packed := load("res://Assets/Villagers/Casual_Female.gltf") as PackedScene
+    if packed == null:
+        push_error("The downloaded Quaternius animated resident model could not be loaded.")
+        return false
     _villager = Node3D.new()
     _villager.name = "Villager"
     add_child(_villager)
+    var model := packed.instantiate() as Node3D
+    if model == null:
+        return false
+    model.name = "Quaternius_Animated_Resident"
+    _villager.add_child(model)
 
-    var coat := StandardMaterial3D.new()
-    coat.albedo_color = Color(0.26, 0.38, 0.31)
-    coat.roughness = 0.96
-    var trousers := StandardMaterial3D.new()
-    trousers.albedo_color = Color(0.25, 0.24, 0.20)
-    trousers.roughness = 1.0
-    var skin := StandardMaterial3D.new()
-    skin.albedo_color = Color(0.72, 0.48, 0.34)
-    skin.roughness = 0.9
-    var leather := StandardMaterial3D.new()
-    leather.albedo_color = Color(0.20, 0.12, 0.075)
-    leather.roughness = 0.95
-    var hat_material := StandardMaterial3D.new()
-    hat_material.albedo_color = Color(0.46, 0.29, 0.13)
-    hat_material.roughness = 0.94
-
-    var torso := MeshInstance3D.new()
-    var torso_mesh := CapsuleMesh.new()
-    torso_mesh.radius = 0.28
-    torso_mesh.height = 0.82
-    torso.mesh = torso_mesh
-    torso.position = Vector3(0.0, 1.26, 0.0)
-    torso.material_override = coat
-    _villager.add_child(torso)
-
-    var head := MeshInstance3D.new()
-    var head_mesh := SphereMesh.new()
-    head_mesh.radius = 0.235
-    head_mesh.height = 0.47
-    head.mesh = head_mesh
-    head.position = Vector3(0.0, 1.86, -0.015)
-    head.material_override = skin
-    _villager.add_child(head)
-
-    var cap := MeshInstance3D.new()
-    var cap_mesh := CylinderMesh.new()
-    cap_mesh.top_radius = 0.17
-    cap_mesh.bottom_radius = 0.25
-    cap_mesh.height = 0.16
-    cap.mesh = cap_mesh
-    cap.position = Vector3(0.0, 2.08, 0.0)
-    cap.material_override = hat_material
-    _villager.add_child(cap)
-
-    var cap_brim := MeshInstance3D.new()
-    var brim_mesh := CylinderMesh.new()
-    brim_mesh.top_radius = 0.27
-    brim_mesh.bottom_radius = 0.27
-    brim_mesh.height = 0.045
-    cap_brim.mesh = brim_mesh
-    cap_brim.position = Vector3(0.0, 2.02, 0.0)
-    cap_brim.material_override = leather
-    _villager.add_child(cap_brim)
-
-    var left_leg := _create_villager_limb("LeftLeg", Vector3(-0.145, 0.91, 0.0), 0.105, 0.66, trousers, -0.31)
-    var right_leg := _create_villager_limb("RightLeg", Vector3(0.145, 0.91, 0.0), 0.105, 0.66, trousers, -0.31)
-    var left_arm := _create_villager_limb("LeftArm", Vector3(-0.31, 1.43, 0.0), 0.085, 0.62, coat, -0.23)
-    var right_arm := _create_villager_limb("RightArm", Vector3(0.31, 1.43, 0.0), 0.085, 0.62, coat, -0.23)
-    left_arm.rotation.z = deg_to_rad(13.0)
-    right_arm.rotation.z = deg_to_rad(-13.0)
-
-    var belt := MeshInstance3D.new()
-    var belt_mesh := BoxMesh.new()
-    belt_mesh.size = Vector3(0.48, 0.10, 0.34)
-    belt.mesh = belt_mesh
-    belt.position = Vector3(0.0, 0.98, 0.0)
-    belt.material_override = leather
-    _villager.add_child(belt)
-
-    _villager_animation = AnimationPlayer.new()
+    _villager_animation = _find_villager_animation_player(model)
+    if _villager_animation == null:
+        push_error("The imported Quaternius resident contains no AnimationPlayer.")
+        return false
     _villager_animation.name = "VillagerAnimation"
-    _villager_animation.root_node = NodePath("..")
-    _villager.add_child(_villager_animation)
-    var walk := Animation.new()
-    walk.resource_name = "Walk"
-    walk.length = 0.9
-    walk.loop_mode = Animation.LOOP_LINEAR
-    _add_villager_walk_track(walk, "LeftLeg:rotation", Vector3.ZERO, Vector3(deg_to_rad(25.0), 0.0, 0.0))
-    _add_villager_walk_track(walk, "RightLeg:rotation", Vector3(deg_to_rad(25.0), 0.0, 0.0), Vector3.ZERO)
-    _add_villager_walk_track(walk, "LeftArm:rotation", Vector3(deg_to_rad(-18.0), 0.0, deg_to_rad(13.0)), Vector3(deg_to_rad(18.0), 0.0, deg_to_rad(13.0)))
-    _add_villager_walk_track(walk, "RightArm:rotation", Vector3(deg_to_rad(18.0), 0.0, deg_to_rad(-13.0)), Vector3(deg_to_rad(-18.0), 0.0, deg_to_rad(-13.0)))
-    var library := AnimationLibrary.new()
-    library.add_animation("Walk", walk)
-    _villager_animation.add_animation_library("", library)
+    var walk_clip := _find_animation_clip(_villager_animation, "Walk")
+    var idle_clip := _find_animation_clip(_villager_animation, "Idle")
+    if walk_clip.is_empty() or idle_clip.is_empty():
+        push_error("The Quaternius resident is missing Idle or Walk animations.")
+        return false
 
     _villager_targets = [
-        _house_instance.to_global(Vector3(0.0, 0.05, -2.65)),
-        _house_instance.to_global(Vector3(-1.70, 0.05, -3.00)),
-        _house_instance.to_global(Vector3(-2.35, 0.05, -1.45)),
-        _house_instance.to_global(Vector3(-1.35, 0.05, 0.75)),
-        _house_instance.to_global(Vector3(0.0, 0.05, -2.65))
+        _house_interior.to_global(Vector3(-2.5, 0.0, 1.5)),
+        _house_interior.to_global(Vector3(1.8, 0.0, 1.8)),
+        _house_interior.to_global(Vector3(3.5, 0.0, -1.4)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -3.1)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -6.2)),
+        _house_interior.to_global(Vector3(3.8, 0.0, -6.3)),
+        _house_interior.to_global(Vector3(3.8, 0.0, -1.3)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -6.2)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -3.1)),
+        _house_interior.to_global(Vector3(-2.5, 0.0, 1.5))
     ]
     _villager.global_position = _villager_targets[0]
-    _villager.visible = false
-    _villager_wait = 3.0
-    return _villager_animation.has_animation("Walk") and _villager_targets.size() >= 5
-
-
-func _create_villager_limb(node_name: String, pivot_position: Vector3, radius: float, height: float, material: Material, mesh_y: float) -> Node3D:
-    var pivot := Node3D.new()
-    pivot.name = node_name
-    pivot.position = pivot_position
-    var mesh_instance := MeshInstance3D.new()
-    var capsule := CapsuleMesh.new()
-    capsule.radius = radius
-    capsule.height = height
-    mesh_instance.mesh = capsule
-    mesh_instance.position.y = mesh_y
-    mesh_instance.material_override = material
-    pivot.add_child(mesh_instance)
-    _villager.add_child(pivot)
-    return pivot
-
-
-func _add_villager_walk_track(animation: Animation, track_path: String, first_pose: Vector3, opposite_pose: Vector3) -> void:
-    var track := animation.add_track(Animation.TYPE_VALUE)
-    animation.track_set_path(track, NodePath(track_path))
-    animation.track_insert_key(track, 0.0, first_pose)
-    animation.track_insert_key(track, animation.length * 0.5, opposite_pose)
-    animation.track_insert_key(track, animation.length, first_pose)
+    _villager.visible = true
+    _villager_wait = 1.5
+    _villager_animation.play(idle_clip)
+    set_meta("villager_model_from_internet", true)
+    set_meta("villager_walk_animation_loaded", true)
+    return _villager_targets.size() >= 8
 
 
 func _update_villager(delta: float) -> void:
-    if not is_instance_valid(_villager) or not is_instance_valid(_villager_animation):
+    if not is_instance_valid(_villager) or not is_instance_valid(_villager_animation) or _villager_targets.is_empty():
         return
+    var list := _villager_animation.get_animation_list()
+    var walk_clip := _find_animation_clip(_villager_animation, "Walk")
+    var idle_clip := _find_animation_clip(_villager_animation, "Idle")
     if _villager_wait > 0.0:
         _villager_wait = maxf(0.0, _villager_wait - delta)
         if _villager_wait <= 0.0:
-            _villager.visible = true
-            _villager_target_index = 0
-            _villager_animation.play("Walk")
+            _villager_animation.play(walk_clip)
         return
-    if not _villager.visible:
-        return
-    if _villager_target_index >= _villager_targets.size():
-        _villager.visible = false
-        _villager_animation.stop()
-        _villager_wait = 12.0
+    if list.is_empty() or walk_clip.is_empty() or idle_clip.is_empty():
         return
 
     var target := _villager_targets[_villager_target_index]
-    var direction := target - _villager.global_position
-    direction.y = 0.0
-    if direction.length() <= 0.22:
-        _villager_target_index += 1
-        if _villager_target_index >= _villager_targets.size():
-            _villager.visible = false
-            _villager_animation.stop()
-            _villager_wait = 12.0
+    var offset := target - _villager.global_position
+    offset.y = 0.0
+    if offset.length() <= 0.22:
+        _villager_target_index = (_villager_target_index + 1) % _villager_targets.size()
+        _villager_wait = 2.5 if _villager_target_index in [0, 4, 8] else 0.45
+        _villager_animation.play(idle_clip)
         return
-    var heading := direction.normalized()
-    _villager.global_position += heading * 1.15 * delta
+
+    var local_position := _house_interior.to_local(_villager.global_position)
+    var local_target := _house_interior.to_local(target)
+    var going_out := local_target.z < -5.0 and local_position.z > -5.0
+    var going_in := local_target.z > -3.0 and local_position.z < -3.0
+    if absf(local_position.x) < 2.0 and (going_out or going_in) and not _house_door_open:
+        _set_house_door_open(true)
+
+    var heading := offset.normalized()
+    _villager.global_position += heading * 1.05 * delta
     _villager.look_at(_villager.global_position + heading, Vector3.UP)
+
+    local_position = _house_interior.to_local(_villager.global_position)
+    if _house_door_open and (local_position.z < -5.85 or local_position.z > -2.5):
+        _set_house_door_open(false)
 
 
 func _create_player() -> void:
@@ -1289,9 +1251,9 @@ func _create_hud() -> void:
     instructions.add_theme_color_override("font_shadow_color", Color(0.05, 0.10, 0.08, 0.8))
     instructions.add_theme_constant_override("shadow_offset_x", 1)
     instructions.add_theme_constant_override("shadow_offset_y", 2)
-    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   Alt — курсор   ·   Esc — пауза"
+    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   Alt — курсор   ·   F — дверь   ·   Esc — пауза"
     if OS.has_feature("mobile"):
-        instructions.text = "Левый палец — движение   ·   Правый — обзор   ·   E — действие"
+        instructions.text = "Левый палец — движение   ·   Правый — обзор   ·   F — дверь"
     layer.add_child(instructions)
 
     var crosshair := Label.new()
@@ -1344,7 +1306,7 @@ func _create_hud() -> void:
     if OS.has_feature("mobile"):
         _interact_button = Button.new()
         _interact_button.name = "HouseInteractButton"
-        _interact_button.text = "ВОЙТИ"
+        _interact_button.text = "ДВЕРЬ"
         _interact_button.anchor_left = 1.0
         _interact_button.anchor_right = 1.0
         _interact_button.anchor_top = 1.0
