@@ -95,6 +95,8 @@ func _ready() -> void:
     set_meta("house_interior_collision_ready", _house_interior_collision_ready)
     set_meta("house_interior_model_from_internet", interior_ready)
     set_meta("house_collision_ready", is_instance_valid(_house_collision_root) and _house_collision_root.get_child_count() >= 6)
+    set_meta("house_door_collision_ready", find_child("DoorCollision", true, false) != null)
+    set_meta("house_entry_width_m", 1.5)
     set_meta("villager_walk_ready", villager_ready)
     set_meta("villager_forward_facing", villager_ready)
     set_meta("tree_models_keep_textures", true)
@@ -537,6 +539,7 @@ func _build_house_door() -> void:
     var door_collision := CollisionShape3D.new()
     var door_shape := BoxShape3D.new()
     door_shape.size = Vector3(1.44, 2.18, 0.20)
+    door_collision.name = "DoorCollision"
     door_collision.shape = door_shape
     door_body.add_child(door_collision)
     _house_door_pivot.add_child(door_body)
@@ -546,14 +549,25 @@ func _set_house_door_open(open: bool) -> void:
     if not is_instance_valid(_house_door_pivot) or _house_door_open == open:
         return
     _house_door_open = open
+
+    var door_collision := _house_door_pivot.find_child("DoorCollision", true, false) as CollisionShape3D
+    if is_instance_valid(door_collision):
+        # Keep collision off while opening and while the door swings shut.
+        # It is restored only after the closing animation has finished.
+        door_collision.set_deferred("disabled", true)
+
     if is_instance_valid(_house_door_tween):
         _house_door_tween.kill()
     _house_door_tween = create_tween()
     _house_door_tween.set_trans(Tween.TRANS_CUBIC)
     _house_door_tween.set_ease(Tween.EASE_IN_OUT)
-    # Swing the leaf outward, away from the passage, so it never sweeps through the player.
     var target_rotation := Vector3(0.0, deg_to_rad(100.0) if open else 0.0, 0.0)
     _house_door_tween.tween_property(_house_door_pivot, "rotation", target_rotation, 0.72)
+    if not open and is_instance_valid(door_collision):
+        _house_door_tween.finished.connect(func() -> void:
+            if is_instance_valid(door_collision) and not _house_door_open:
+                door_collision.set_deferred("disabled", false)
+        , CONNECT_ONE_SHOT)
 
 
 func _make_interior_pbr(prefix: String, uv_scale: Vector3) -> StandardMaterial3D:
@@ -726,7 +740,9 @@ func _update_house_zone(delta: float) -> void:
     if _inside_house:
         _inside_house = player_within_room and local_position.z > -6.85
     else:
-        _inside_house = player_within_room and local_position.z > -5.05
+        # Keep the zone inside the real 1.50 m doorway instead of triggering
+        # through solid facade panels beside it.
+        _inside_house = player_within_room and absf(local_position.x) < 0.40 and local_position.z > -5.05
 
     if _inside_house != was_inside:
         _house_exterior.visible = not _inside_house
@@ -750,7 +766,67 @@ func _try_house_interaction() -> void:
     var door_position := _house_interior.to_global(Vector3(0.0, 1.20, -5.962))
     if _player.global_position.distance_to(door_position) > 3.0:
         return
-    _set_house_door_open(not _house_door_open)
+    # F always opens the door; it never unexpectedly closes it while entering.
+    # The door closes automatically after the player clears the threshold.
+    _set_house_door_open(true)
+
+
+func run_house_entry_collision_test() -> bool:
+    if not is_instance_valid(_house_interior) or not is_instance_valid(_house_door_pivot):
+        push_error("HOUSE_ENTRY_TEST_FAILED: house door or interior is missing.")
+        return false
+
+    _set_house_door_open(false)
+    await get_tree().physics_frame
+
+    var capsule := CapsuleShape3D.new()
+    capsule.radius = 0.34
+    capsule.height = 1.8
+    var query := PhysicsShapeQueryParameters3D.new()
+    query.shape = capsule
+    query.collision_mask = 1
+    query.collide_with_bodies = true
+    query.collide_with_areas = false
+    query.transform = Transform3D(Basis.IDENTITY, _house_interior.to_global(Vector3(0.0, 0.94, -5.962)))
+
+    # With the leaf closed, the middle of the opening must be blocked by its door body.
+    var closed_overlaps := get_world_3d().direct_space_state.intersect_shape(query, 32)
+    var closed_door_blocks := false
+    for overlap in closed_overlaps:
+        var collider := overlap.get("collider") as Node
+        if is_instance_valid(collider) and collider.name == "DoorMovingCollider":
+            closed_door_blocks = true
+            break
+    if not closed_door_blocks:
+        push_error("HOUSE_ENTRY_TEST_FAILED: closed door has no blocking collider.")
+        return false
+
+    # Once open, the same player capsule must clear the full corridor in three lanes.
+    _set_house_door_open(true)
+    await get_tree().physics_frame
+    var corridor_samples := [-6.65, -6.25, -5.962, -5.65, -5.35, -5.05, -4.75]
+    var lateral_samples := [-0.30, 0.0, 0.30]
+    for local_z in corridor_samples:
+        for local_x in lateral_samples:
+            query.transform = Transform3D(
+                Basis.IDENTITY,
+                _house_interior.to_global(Vector3(float(local_x), 0.94, float(local_z)))
+            )
+            var blockers := get_world_3d().direct_space_state.intersect_shape(query, 32)
+            if not blockers.is_empty():
+                for overlap in blockers:
+                    var collider := overlap.get("collider") as Node
+                    if is_instance_valid(collider):
+                        push_error(
+                            "HOUSE_ENTRY_TEST_FAILED: capsule blocked by %s at x=%s z=%s." %
+                            [collider.name, str(local_x), str(local_z)]
+                        )
+                return false
+
+    set_meta("house_entry_collision_tested", true)
+    print("KINGDOMS_HOUSE_ENTRY_COLLISION_TEST_OK")
+    _set_house_door_open(false)
+    return true
 
 
 func _update_interaction_prompt() -> void:
@@ -760,7 +836,7 @@ func _update_interaction_prompt() -> void:
     var can_interact := _player.global_position.distance_to(door_position) <= 3.0
     _interact_prompt.visible = can_interact
     if can_interact:
-        _interact_prompt.text = "F — закрыть дверь" if _house_door_open else "F — открыть дверь"
+        _interact_prompt.text = "F — выйти" if _inside_house else "F — войти"
     if is_instance_valid(_interact_button):
         _interact_button.visible = can_interact
         _interact_button.text = "ДВЕРЬ"

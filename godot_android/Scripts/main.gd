@@ -85,7 +85,7 @@ func _ready() -> void:
 		if absf(float(world_instance.get_meta("creek_center_distance_m", 0.0)) - 10.0) >= 0.01: failures.append("creek_center_distance")
 		for node_name in [
 			"CreekWater", "VillageHouse", "House_NearLOD", "HouseInterior",
-			"HouseDoorPivot", "DoorMovingCollider", "Bed_Single", "Bookshelf",
+			"HouseDoorPivot", "DoorMovingCollider", "DoorCollision", "Bed_Single", "Bookshelf",
 			"DownloadedMedievalHouseInterior", "HouseInteriorFloorHitbox",
 			"HouseInteriorTableHitbox", "HouseInteriorLeftWallHitbox",
 			"HouseHitbox_LeftWall", "HouseHitbox_FrontLeft",
@@ -103,7 +103,7 @@ func _ready() -> void:
 		for meta_name in [
 			"house_entry_same_world", "house_assets_from_internet",
 			"house_interior_model_from_internet", "house_interior_collision_ready",
-			"house_collision_ready", "villager_forward_facing",
+			"house_collision_ready", "house_door_collision_ready", "villager_forward_facing",
 			"villager_model_from_internet", "villager_walk_animation_loaded",
 			"villager_run_animation_loaded", "villager_model_high_detail",
 			"house_entry_ready", "villager_walk_ready", "tree_models_keep_textures"
@@ -113,6 +113,9 @@ func _ready() -> void:
 
 		if int(world_instance.get_meta("house_lod_levels", 0)) != 1: failures.append("house_lod")
 		if int(world_instance.get_meta("tree_far_lod_count", 0)) < 20: failures.append("tree_far_lod_count")
+		var entry_collision_ok: bool = await world_instance.call("run_house_entry_collision_test")
+		if not entry_collision_ok: failures.append("house_entry_collision")
+		if not bool(world_instance.get_meta("house_entry_collision_tested", false)): failures.append("house_entry_collision_not_tested")
 		if failures.is_empty():
 			print("KINGDOMS_WORLD_SMOKE_TEST_OK")
 			get_tree().quit(0)
