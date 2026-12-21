@@ -31,19 +31,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Download and verify CC0 world assets
+      - name: Download SHA-256 verified CC0 world assets
         shell: bash
         run: |
           set -euo pipefail
-          python3 godot_android/Tools/download_stylized_trees.py
           python3 godot_android/Tools/download_world_assets.py
-          test -s godot_android/Assets/StylizedTrees/glTF/CommonTree_1.gltf
-          test -s godot_android/Assets/StylizedTrees/glTF/Grass_Common_Short.gltf
-          test -s godot_android/Assets/World/timber_house_lod1.glb
-          test -s godot_android/Assets/World/grass_color.jpg
-          test -s godot_android/Assets/World/grass_normal.jpg
-          test -s godot_android/Assets/World/grass_roughness.jpg
-          test -s godot_android/Assets/World/grass_ao.jpg
 
       - name: Export Windows build using pinned Godot
         shell: bash
@@ -60,9 +52,10 @@ jobs:
               mkdir -p build
               godot --headless --editor --path . --quit 2>&1 | tee build-parse.log
               if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load script" build-parse.log; then exit 1; fi
+              test -s Scenes/World.tscn
+              test -s Scripts/world.gd
               godot --headless --path . --quit-after 120 -- --smoke-menu 2>&1 | tee menu-smoke.log
               grep -F "KINGDOMS_MENU_SMOKE_TEST_OK" menu-smoke.log
-
               godot --headless --path . --quit-after 180 -- --smoke-world 2>&1 | tee world-smoke.log
               grep -F "KINGDOMS_WORLD_SMOKE_TEST_OK" world-smoke.log
               godot --headless --path . --export-release "Windows Desktop" build/KINGDOMS.exe

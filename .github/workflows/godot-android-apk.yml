@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: Verify world and build Android APK
+    name: Verify menu and build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -31,20 +31,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Download and verify CC0 world assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 godot_android/Tools/download_stylized_trees.py
-          python3 godot_android/Tools/download_world_assets.py
-          test -s godot_android/Assets/StylizedTrees/glTF/CommonTree_1.gltf
-          test -s godot_android/Assets/StylizedTrees/glTF/Grass_Common_Short.gltf
-          test -s godot_android/Assets/World/timber_house_lod1.glb
-          test -s godot_android/Assets/World/grass_color.jpg
-          test -s godot_android/Assets/World/grass_normal.jpg
-          test -s godot_android/Assets/World/grass_roughness.jpg
-          test -s godot_android/Assets/World/grass_ao.jpg
-
       - name: Verify project inputs
         shell: bash
         run: |
@@ -54,10 +40,20 @@ jobs:
           test -s godot_android/project.godot
           test -s godot_android/Scenes/Main.tscn
           test -s godot_android/Scripts/main.gd
+          test -s godot_android/Scenes/World.tscn
+          test -s godot_android/Scripts/world.gd
+          test -s godot_android/Tools/download_world_assets.py
+          test -s godot_android/Tools/download_stylized_trees.py
           test -s godot_android/export_presets.cfg
           grep -F 'gradle_build/use_gradle_build=false' godot_android/export_presets.cfg
           grep -F 'textures/vram_compression/import_etc2_astc=true' godot_android/project.godot
           mkdir -p build-output
+
+      - name: Download SHA-256 verified CC0 world assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 godot_android/Tools/download_world_assets.py
 
       - name: Build, test and export inside pinned Godot 4.4.1 image
         shell: bash

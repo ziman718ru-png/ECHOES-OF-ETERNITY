@@ -5,7 +5,7 @@ const WORLD_HALF := WORLD_SIZE * 0.5
 const CREEK_CENTER := Vector2(0.0, -10.0)
 const CREEK_PATCH_SIZE := 9.0
 const HOUSE_POSITION := Vector3(23.0, 0.0, -28.0)
-const HOUSE_PATH := "res://Assets/World/timber_house_lod1.glb"
+const HOUSE_PATH := "res://Assets/World/low_poly_medieval_house.glb"
 const GRASS_PATH := "res://Assets/StylizedTrees/glTF/Grass_Common_Short.gltf"
 const TREE_PATHS := [
     "res://Assets/StylizedTrees/glTF/CommonTree_1.gltf",
@@ -25,12 +25,7 @@ var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
 var _camera: Camera3D
 var _house_instance: Node3D
-var _door_node: Node3D
-var _door_base_rotation := 0.0
-var _door_is_open := false
-var _shutters: Array[Dictionary] = []
 var _world_clock := 0.0
-var _interaction_label: Label
 var _mobile_move := Vector2.ZERO
 var _move_touch_id := -1
 var _look_touch_id := -1
@@ -65,27 +60,11 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
     _world_clock += delta
-    for shutter_data in _shutters:
-        var shutter_node: Node3D = shutter_data.get("node")
-        if is_instance_valid(shutter_node):
-            var base_rotation := float(shutter_data.get("base_rotation", 0.0))
-            var phase := float(shutter_data.get("phase", 0.0))
-            shutter_node.rotation.y = base_rotation + sin(_world_clock * 0.55 + phase) * 0.022
-
-    if is_instance_valid(_interaction_label):
-        _interaction_label.visible = _is_near_house()
-        if _interaction_label.visible:
-            _interaction_label.text = "E — открыть / закрыть дверь"
-        elif OS.has_feature("mobile"):
-            _interaction_label.text = "Левый палец — движение · правый — обзор"
 
 
 func _physics_process(delta: float) -> void:
     if not is_instance_valid(_player):
         return
-
-    if Input.is_action_just_pressed("interact"):
-        _try_interact_with_house()
 
     var movement := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
     movement = (movement + _mobile_move).limit_length(1.0)
@@ -148,7 +127,6 @@ func _register_controls() -> void:
     _register_key_action("move_back", KEY_S)
     _register_key_action("move_left", KEY_A)
     _register_key_action("move_right", KEY_D)
-    _register_key_action("interact", KEY_E)
 
 
 func _register_key_action(action_name: String, physical_code: int) -> void:
@@ -355,7 +333,7 @@ void fragment() {
 func _build_house() -> bool:
     var packed := load(HOUSE_PATH) as PackedScene
     if packed == null:
-        push_error("The CC0 timber-frame village house could not be loaded.")
+        push_error("The CC0 medieval village house could not be loaded.")
         return false
 
     _house_instance = packed.instantiate() as Node3D
@@ -363,40 +341,10 @@ func _build_house() -> bool:
         return false
     _house_instance.name = "VillageHouse"
     _house_instance.position = HOUSE_POSITION
-    _house_instance.scale = Vector3.ONE * 0.58
+    _house_instance.scale = Vector3.ONE * 4.0
     add_child(_house_instance)
     _house_instance.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
-
-    var door_candidate := _house_instance.find_child("door", true, false)
-    if door_candidate is Node3D:
-        _door_node = door_candidate as Node3D
-        _door_base_rotation = _door_node.rotation.y
-
-    for index in range(1, 5):
-        var shutter_candidate := _house_instance.find_child("shutter_%d" % index, true, false)
-        if shutter_candidate is Node3D:
-            var shutter := shutter_candidate as Node3D
-            _shutters.append({
-                "node": shutter,
-                "base_rotation": shutter.rotation.y,
-                "phase": float(index) * 1.37
-            })
-    return _door_node != null and _shutters.size() >= 2
-
-
-func _is_near_house() -> bool:
-    return is_instance_valid(_player) and is_instance_valid(_house_instance) and _player.global_position.distance_to(_house_instance.global_position) < 5.2
-
-
-func _try_interact_with_house() -> void:
-    if not _is_near_house() or not is_instance_valid(_door_node):
-        return
-    _door_is_open = not _door_is_open
-    var target_rotation := _door_base_rotation + (deg_to_rad(88.0) if _door_is_open else 0.0)
-    var tween := create_tween()
-    tween.set_trans(Tween.TRANS_CUBIC)
-    tween.set_ease(Tween.EASE_IN_OUT)
-    tween.tween_property(_door_node, "rotation:y", target_rotation, 0.72)
+    return true
 
 
 func _build_forest() -> void:
@@ -609,7 +557,7 @@ func _create_hud() -> void:
     instructions.add_theme_color_override("font_shadow_color", Color(0.05, 0.10, 0.08, 0.8))
     instructions.add_theme_constant_override("shadow_offset_x", 1)
     instructions.add_theme_constant_override("shadow_offset_y", 2)
-    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   E — дверь   ·   F10 — меню"
+    instructions.text = "WASD — движение   ·   Мышь — обзор   ·   F10 — меню"
     if OS.has_feature("mobile"):
         instructions.text = "Левый палец — движение   ·   Правый — обзор"
     layer.add_child(instructions)
@@ -630,20 +578,6 @@ func _create_hud() -> void:
     crosshair.add_theme_font_size_override("font_size", 20)
     crosshair.add_theme_color_override("font_color", Color(1.0, 0.97, 0.86, 0.88))
     layer.add_child(crosshair)
-
-    _interaction_label = Label.new()
-    _interaction_label.name = "InteractionHint"
-    _interaction_label.anchor_left = 0.5
-    _interaction_label.anchor_right = 0.5
-    _interaction_label.anchor_top = 0.82
-    _interaction_label.anchor_bottom = 0.90
-    _interaction_label.offset_left = -170.0
-    _interaction_label.offset_right = 170.0
-    _interaction_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    _interaction_label.add_theme_font_size_override("font_size", 16)
-    _interaction_label.add_theme_color_override("font_color", Color(1.0, 0.91, 0.72, 1.0))
-    _interaction_label.visible = false
-    layer.add_child(_interaction_label)
 
     var menu_button := Button.new()
     menu_button.name = "ReturnToMenu"
