@@ -4,7 +4,7 @@
 Sources:
 - Quaternius Stylized Nature MegaKit Standard (CC0 1.0)
 - ambientCG Grass001 1K JPG (CC0 1.0)
-- Mint Low Poly Medieval House (CC0 1.0)
+- Tevy Timber-Framed House with three LODs (CC0 1.0)
 """
 from __future__ import annotations
 
@@ -22,8 +22,11 @@ CACHE = Path.home() / ".cache" / "kingdoms-world"
 
 AMBIENT_URL = "https://ambientcg.com/get?file=Grass001_1K-JPG.zip"
 AMBIENT_SHA256 = "902f447a64171c8099589642d5bf2d1d6e52c40e94d957eb78eae722084b0cfb"
-HOUSE_URL = "https://cdn.mint.gg/owned-artifacts/fc48658e5761fe753522e7bdbadcaa5de5132732fe5830f0b1db3bdf39136e07"
-HOUSE_SHA256 = "26f5ca28d5f4bf2d90f7a2b8353430bd9ce7dc3261c4132cdb34cda8cb8f64a5"
+HOUSE_LODS = {
+    "lod0": ("https://tevy.dev/models/timber-frame-house/v1/lod0.glb", "0e78b4bda58e2cf55c8539ba32678c03f4c8115ce40fc00073db12afed2a53c1"),
+    "lod1": ("https://tevy.dev/models/timber-frame-house/v1/lod1.glb", "af65b1e616111561edc80ac7ec96bc38c48e0fddc0535020fef2692fca3d156d"),
+    "lod2": ("https://tevy.dev/models/timber-frame-house/v1/lod2.glb", "be0ed9e3f126adf698ac0a1eeecc067e55adc6bba2e4dedbd607c0bdd69c328f"),
+}
 USER_AGENT = "KINGDOMS-World-Assets/1.0 (CC0 asset integration)"
 
 
@@ -92,12 +95,13 @@ def install_ambientcg_textures() -> None:
 
 
 def install_house() -> None:
-    house = WORLD / "low_poly_medieval_house.glb"
-    fetch(HOUSE_URL, house, HOUSE_SHA256)
-    with house.open("rb") as source:
-        if source.read(4) != b"glTF":
-            raise RuntimeError("The medieval house is not a valid binary glTF (GLB).")
-    print(f"Installed CC0 medieval house ({house.stat().st_size} bytes)")
+    for lod_name, (url, digest) in HOUSE_LODS.items():
+        house = WORLD / f"timber_framed_house_{lod_name}.glb"
+        fetch(url, house, digest)
+        with house.open("rb") as source:
+            if source.read(4) != b"glTF":
+                raise RuntimeError(f"The timber-framed house {lod_name} is not a valid binary glTF (GLB).")
+        print(f"Installed CC0 timber-framed house {lod_name} ({house.stat().st_size} bytes)")
 
 
 def install_trees_and_grass_models() -> None:
@@ -122,9 +126,9 @@ def write_credits() -> None:
         "Ground PBR textures: ambientCG Grass001 1K JPG.\n"
         "License: CC0 1.0 Universal.\n"
         "Source: https://ambientcg.com/view?id=Grass001\n\n"
-        "Village house: Mint Low Poly Medieval House.\n"
+        "Village house: Tevy Timber-Framed House, LOD0/LOD1/LOD2.\n"
         "License: CC0 1.0 Universal.\n"
-        "Source: https://mint.gg/free-3d-models/low-poly-medieval-house\n",
+        "Source: https://tevy.dev/models/timber-frame-house\n",
         encoding="utf-8",
     )
 
