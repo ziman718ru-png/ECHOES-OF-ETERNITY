@@ -122,7 +122,7 @@ def install_trees_and_grass_models() -> None:
 
 
 def _git_blob_sha1(data: bytes) -> str:
-    header = f"blob {len(data)}\\0".encode("ascii")
+    header = f"blob {len(data)}\0".encode("ascii")
     return hashlib.sha1(header + data).hexdigest()
 
 
@@ -208,7 +208,7 @@ def install_interior_pbr_textures() -> None:
                 for suffix, map_name in map_types.items():
                     if leaf == f"{asset_id}_1K-JPG_{suffix}.jpg":
                         data = archive.read(member)
-                        if len(data) < 1000 or data[:3] != b"\\xff\\xd8\\xff":
+                        if len(data) < 1000 or data[:3] != b"\xff\xd8\xff":
                             raise RuntimeError(f"Invalid ambientCG JPG map: {member}")
                         (output_root / f"interior_{prefix}_{map_name}.jpg").write_bytes(data)
                         installed.add(map_name)
