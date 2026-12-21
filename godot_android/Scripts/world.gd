@@ -1083,13 +1083,14 @@ func _create_villager() -> bool:
     _villager_targets = [
         _house_interior.to_global(Vector3(-2.5, 0.0, 1.5)),
         _house_interior.to_global(Vector3(1.8, 0.0, 1.8)),
-        _house_interior.to_global(Vector3(3.5, 0.0, -1.4)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -3.1)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -6.2)),
-        _house_interior.to_global(Vector3(3.8, 0.0, -6.3)),
-        _house_interior.to_global(Vector3(3.8, 0.0, -1.3)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -6.2)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -3.1)),
+        _house_interior.to_global(Vector3(2.8, 0.0, -1.4)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -3.5)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -6.0)),
+        _house_interior.to_global(Vector3(2.8, 0.0, -6.6)),
+        _house_interior.to_global(Vector3(3.6, 0.0, -5.3)),
+        _house_interior.to_global(Vector3(1.8, 0.0, -6.6)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -6.0)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -3.5)),
         _house_interior.to_global(Vector3(-2.5, 0.0, 1.5))
     ]
     _villager.global_position = _villager_targets[0]
@@ -1127,8 +1128,9 @@ func _update_villager(delta: float) -> void:
     var local_position := _house_interior.to_local(_villager.global_position)
     var local_target := _house_interior.to_local(target)
     var going_out := local_target.z < -5.0 and local_position.z > -5.0
-    var going_in := local_target.z > -3.0 and local_position.z < -3.0
-    if absf(local_position.x) < 2.0 and (going_out or going_in) and not _house_door_open:
+    var going_in := local_target.z > -5.0 and local_position.z < -5.0
+    var aligned_with_door := absf(local_position.x) < 1.65 and absf(local_target.x) < 1.65
+    if aligned_with_door and (going_out or going_in) and not _house_door_open:
         _set_house_door_open(true)
 
     var heading := offset.normalized()
@@ -1136,7 +1138,7 @@ func _update_villager(delta: float) -> void:
     _villager.look_at(_villager.global_position + heading, Vector3.UP)
 
     local_position = _house_interior.to_local(_villager.global_position)
-    if _house_door_open and (local_position.z < -5.85 or local_position.z > -2.5):
+    if _house_door_open and (local_position.z < -5.85 or local_position.z > -3.0):
         _set_house_door_open(false)
 
 
