@@ -6,7 +6,7 @@ const CREEK_CENTER := Vector2(0.0, -10.0)
 const CREEK_PATCH_SIZE := 9.0
 const HOUSE_POSITION := Vector3(23.0, 0.0, -28.0)
 const HOUSE_PATH := "res://Assets/World/quaternius_fantasy_house.glb"
-const HOUSE_SCALE := 3.0
+const HOUSE_SCALE := Vector3(4.5, 3.0, 3.0)
 const HOUSE_LOD_NEAR_END := 42.0
 const HOUSE_LOD_FAR_END := 88.0
 const TREE_NEAR_LOD_END := 34.0
@@ -352,7 +352,7 @@ func _build_house() -> bool:
     _house_instance = Node3D.new()
     _house_instance.name = "VillageHouse"
     _house_instance.position = HOUSE_POSITION
-    _house_instance.scale = Vector3.ONE * HOUSE_SCALE
+    _house_instance.scale = HOUSE_SCALE
     add_child(_house_instance)
     _house_instance.look_at(Vector3.ZERO, Vector3.UP, true)
 
@@ -375,12 +375,12 @@ func _build_house() -> bool:
 
     var body := StaticBody3D.new()
     body.name = "HouseHitbox"
-    body.position = Vector3(0.0, 1.35, 0.0)
+    body.position = Vector3(0.0, 1.71, 0.0)
     body.collision_layer = 1
     body.collision_mask = 0
     var collision := CollisionShape3D.new()
     var box := BoxShape3D.new()
-    box.size = Vector3(3.3, 2.7, 3.3)
+    box.size = Vector3(2.22, 3.42, 3.33)
     collision.shape = box
     body.add_child(collision)
     _house_instance.add_child(body)
@@ -393,17 +393,17 @@ func _get_far_house_mesh() -> ArrayMesh:
     var surface := SurfaceTool.new()
     surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-    _add_box_geometry(surface, Vector3(0.0, 1.12, 0.0), Vector3(3.2, 1.9, 3.0), Color(0.78, 0.72, 0.57))
-    _add_box_geometry(surface, Vector3(0.0, 0.20, 0.0), Vector3(3.4, 0.40, 3.2), Color(0.42, 0.44, 0.44))
+    _add_box_geometry(surface, Vector3(0.0, 1.12, 0.0), Vector3(2.2, 1.9, 3.0), Color(0.78, 0.72, 0.57))
+    _add_box_geometry(surface, Vector3(0.0, 0.20, 0.0), Vector3(2.25, 0.40, 3.2), Color(0.42, 0.44, 0.44))
 
-    for x in [-1.42, 1.42]:
+    for x in [-0.95, 0.95]:
         for z in [-1.32, 1.32]:
             _add_box_geometry(surface, Vector3(x, 1.12, z), Vector3(0.14, 1.95, 0.14), Color(0.25, 0.16, 0.10))
 
-    var front_left := Vector3(-1.82, 2.02, -1.72)
-    var front_right := Vector3(1.82, 2.02, -1.72)
-    var back_left := Vector3(-1.82, 2.02, 1.72)
-    var back_right := Vector3(1.82, 2.02, 1.72)
+    var front_left := Vector3(-1.20, 2.02, -1.72)
+    var front_right := Vector3(1.20, 2.02, -1.72)
+    var back_left := Vector3(-1.20, 2.02, 1.72)
+    var back_right := Vector3(1.20, 2.02, 1.72)
     var front_peak := Vector3(0.0, 3.18, -1.72)
     var back_peak := Vector3(0.0, 3.18, 1.72)
     var roof_color := Color(0.20, 0.34, 0.40)
@@ -414,7 +414,7 @@ func _get_far_house_mesh() -> ArrayMesh:
     _add_tree_triangle(surface, front_left, front_right, front_peak, Color(0.75, 0.69, 0.55))
     _add_tree_triangle(surface, back_left, back_peak, back_right, Color(0.75, 0.69, 0.55))
 
-    _add_box_geometry(surface, Vector3(0.0, 0.78, -1.54), Vector3(0.54, 1.25, 0.08), Color(0.22, 0.13, 0.08))
+    _add_box_geometry(surface, Vector3(0.0, 0.78, -1.54), Vector3(0.32, 1.25, 0.08), Color(0.22, 0.13, 0.08))
     surface.generate_normals()
     _far_house_mesh = surface.commit()
     return _far_house_mesh
