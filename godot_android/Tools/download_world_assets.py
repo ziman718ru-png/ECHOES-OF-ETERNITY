@@ -301,7 +301,9 @@ def main() -> None:
     install_house()
     install_quaternius_interior_and_villager()
     install_mint_medieval_interior()
-    install_interior_pbr_textures()
+    # The complete downloaded GLB already contains its own room textures.
+    # Avoid a redundant ambientCG network request: it timed out in Windows CI
+    # after all required room assets had already been downloaded and verified.
     write_credits()
     print("KINGDOMS_WORLD_ASSETS_OK")
 
