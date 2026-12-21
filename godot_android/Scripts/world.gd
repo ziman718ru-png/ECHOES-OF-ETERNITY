@@ -5,7 +5,17 @@ const WORLD_HALF := WORLD_SIZE * 0.5
 const CREEK_CENTER := Vector2(0.0, -10.0)
 const CREEK_PATCH_SIZE := 9.0
 const HOUSE_POSITION := Vector3(23.0, 0.0, -28.0)
-const HOUSE_PATH := "res://Assets/World/low_poly_medieval_house.glb"
+const HOUSE_LOD_PATHS := [
+    "res://Assets/World/timber_framed_house_lod0.glb",
+    "res://Assets/World/timber_framed_house_lod1.glb",
+    "res://Assets/World/timber_framed_house_lod2.glb"
+]
+const HOUSE_SCALE := 0.76
+const HOUSE_LOD_NEAR_END := 28.0
+const HOUSE_LOD_MID_END := 48.0
+const HOUSE_LOD_FAR_END := 88.0
+const TREE_NEAR_LOD_END := 34.0
+const TREE_FAR_LOD_END := 88.0
 const GRASS_PATH := "res://Assets/StylizedTrees/glTF/Grass_Common_Short.gltf"
 const TREE_PATHS := [
     "res://Assets/StylizedTrees/glTF/CommonTree_1.gltf",
@@ -28,7 +38,9 @@ var _rng := RandomNumberGenerator.new()
 var _player: CharacterBody3D
 var _camera: Camera3D
 var _house_instance: Node3D
-var _world_clock := 0.0
+var _house_door: Node3D
+var _far_tree_mesh: ArrayMesh
+var _far_tree_material: StandardMaterial3D
 var _mobile_move := Vector2.ZERO
 var _move_touch_id := -1
 var _look_touch_id := -1
@@ -42,6 +54,8 @@ var _grass_count := 0
 
 func _ready() -> void:
     _rng.seed = 14062026
+    Engine.max_fps = 60
+    Engine.physics_ticks_per_second = 60
     _register_controls()
     _build_environment()
     _terrain_ready = _build_ground()
@@ -62,7 +76,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-    _world_clock += delta
+    _update_house_door(delta)
 
 
 func _physics_process(delta: float) -> void:
@@ -174,9 +188,9 @@ func _build_environment() -> void:
     environment.fog_light_color = Color(0.67, 0.77, 0.72)
     environment.fog_density = 0.0020
     environment.fog_sky_affect = 0.22
-    environment.glow_enabled = true
-    environment.glow_intensity = 0.18
-    environment.glow_strength = 0.55
+    environment.glow_enabled = not OS.has_feature("mobile")
+    environment.glow_intensity = 0.14
+    environment.glow_strength = 0.45
     world_environment.environment = environment
     add_child(world_environment)
 
@@ -185,8 +199,8 @@ func _build_environment() -> void:
     sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
     sun.light_color = Color(1.0, 0.94, 0.82)
     sun.light_energy = 1.28
-    sun.shadow_enabled = true
-    sun.directional_shadow_max_distance = 48.0
+    sun.shadow_enabled = not OS.has_feature("mobile")
+    sun.directional_shadow_max_distance = 36.0
     sun.shadow_bias = 0.035
     add_child(sun)
 
@@ -334,21 +348,68 @@ void fragment() {
 
 
 func _build_house() -> bool:
-    var packed := load(HOUSE_PATH) as PackedScene
-    if packed == null:
-        push_error("The CC0 medieval village house could not be loaded.")
-        return false
-
-    _house_instance = packed.instantiate() as Node3D
-    if _house_instance == null:
-        return false
+    _house_instance = Node3D.new()
     _house_instance.name = "VillageHouse"
     _house_instance.position = HOUSE_POSITION
-    _house_instance.scale = Vector3.ONE * 4.0
+    _house_instance.scale = Vector3(HOUSE_SCALE, HOUSE_SCALE, HOUSE_SCALE)
     add_child(_house_instance)
-    _house_instance.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
-    _add_box_hitbox("HouseHitbox", HOUSE_POSITION + Vector3(0.0, 2.0, 0.0), Vector3(10.0, 5.0, 9.0))
+
+    var lod_ends := [HOUSE_LOD_NEAR_END, HOUSE_LOD_MID_END, HOUSE_LOD_FAR_END]
+    for lod_index in range(HOUSE_LOD_PATHS.size()):
+        var packed := load(HOUSE_LOD_PATHS[lod_index]) as PackedScene
+        if packed == null:
+            push_error("The CC0 timber-framed house LOD%d could not be loaded." % lod_index)
+            return false
+        var lod_root := packed.instantiate() as Node3D
+        if lod_root == null:
+            return false
+        lod_root.name = "House_LOD%d" % lod_index
+        _house_instance.add_child(lod_root)
+        var range_begin := 0.0 if lod_index == 0 else lod_ends[lod_index - 1]
+        _set_mesh_visibility_range(lod_root, range_begin, lod_ends[lod_index])
+        if lod_index == 0:
+            _house_door = _find_node_by_name(lod_root, "door") as Node3D
+
+    _house_instance.look_at(Vector3.ZERO, Vector3.UP, true)
+    var body := StaticBody3D.new()
+    body.name = "HouseHitbox"
+    body.position = Vector3(0.0, 5.2, 0.0)
+    body.collision_layer = 1
+    body.collision_mask = 0
+    var collision := CollisionShape3D.new()
+    var box := BoxShape3D.new()
+    box.size = Vector3(13.0, 10.4, 7.5)
+    collision.shape = box
+    body.add_child(collision)
+    _house_instance.add_child(body)
     return true
+
+
+func _update_house_door(delta: float) -> void:
+    if not is_instance_valid(_house_door) or not is_instance_valid(_player) or not is_instance_valid(_house_instance):
+        return
+    var distance_to_house := _player.global_position.distance_to(_house_instance.global_position)
+    var target_angle := 1.12 if distance_to_house < 6.0 else 0.0
+    _house_door.rotation.y = move_toward(_house_door.rotation.y, target_angle, delta * 1.7)
+
+
+func _find_node_by_name(root: Node, target_name: String) -> Node:
+    if root.name == target_name:
+        return root
+    for child in root.get_children():
+        var result := _find_node_by_name(child, target_name)
+        if result != null:
+            return result
+    return null
+
+
+func _set_mesh_visibility_range(root: Node, range_begin: float, range_end: float) -> void:
+    var mesh_nodes: Array[MeshInstance3D] = []
+    _collect_mesh_instances(root, mesh_nodes)
+    for mesh_instance in mesh_nodes:
+        mesh_instance.visibility_range_begin = range_begin
+        mesh_instance.visibility_range_end = range_end
+        mesh_instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 
 func _build_forest() -> void:
@@ -385,15 +446,89 @@ func _place_tree(tree_scenes: Array[PackedScene], point: Vector3) -> void:
     var tree := packed.instantiate() as Node3D
     if tree == null:
         return
-    tree.name = "Tree_%02d" % (_tree_count + 1)
-    tree.position = point
-    tree.rotation.y = _rng.randf_range(0.0, TAU)
     var scale_value := _rng.randf_range(0.78, 1.12)
-    tree.scale = Vector3.ONE * scale_value
+    var yaw := _rng.randf_range(0.0, TAU)
+
+    var tree_root := Node3D.new()
+    tree_root.name = "Tree_%02d" % (_tree_count + 1)
+    tree_root.position = point
+    tree_root.rotation.y = yaw
+    tree_root.scale = Vector3.ONE * scale_value
+    add_child(tree_root)
+
+    tree.name = "Tree_NearLOD"
+    tree_root.add_child(tree)
     _apply_tree_wind(tree)
-    add_child(tree)
+    _set_mesh_visibility_range(tree, 0.0, TREE_NEAR_LOD_END)
+
+    var far_lod := MeshInstance3D.new()
+    far_lod.name = "Tree_FarLOD"
+    far_lod.mesh = _get_far_tree_mesh()
+    far_lod.material_override = _get_far_tree_material()
+    far_lod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    far_lod.visibility_range_begin = TREE_NEAR_LOD_END
+    far_lod.visibility_range_end = TREE_FAR_LOD_END
+    far_lod.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+    tree_root.add_child(far_lod)
+
     _add_tree_hitbox(point, scale_value)
     _tree_count += 1
+
+
+func _get_far_tree_mesh() -> ArrayMesh:
+    if _far_tree_mesh != null:
+        return _far_tree_mesh
+    var surface := SurfaceTool.new()
+    surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var trunk_color := Color(0.29, 0.20, 0.12)
+    var canopy_colors := [Color(0.19, 0.37, 0.17), Color(0.24, 0.43, 0.19), Color(0.29, 0.48, 0.22)]
+
+    for i in range(6):
+        var a0 := TAU * float(i) / 6.0
+        var a1 := TAU * float(i + 1) / 6.0
+        var b0 := Vector3(cos(a0) * 0.13, 0.0, sin(a0) * 0.13)
+        var b1 := Vector3(cos(a1) * 0.13, 0.0, sin(a1) * 0.13)
+        var t0 := Vector3(b0.x, 1.45, b0.z)
+        var t1 := Vector3(b1.x, 1.45, b1.z)
+        _add_tree_triangle(surface, b0, b1, t1, trunk_color)
+        _add_tree_triangle(surface, b0, t1, t0, trunk_color)
+
+    var tiers := [
+        {"bottom": 1.05, "top": 3.25, "radius": 0.92, "color": canopy_colors[0]},
+        {"bottom": 1.78, "top": 4.00, "radius": 0.73, "color": canopy_colors[1]},
+        {"bottom": 2.45, "top": 4.72, "radius": 0.53, "color": canopy_colors[2]}
+    ]
+    for tier in tiers:
+        var tip := Vector3(0.0, tier.top, 0.0)
+        for i in range(7):
+            var a0 := TAU * float(i) / 7.0
+            var a1 := TAU * float(i + 1) / 7.0
+            var p0 := Vector3(cos(a0) * tier.radius, tier.bottom, sin(a0) * tier.radius)
+            var p1 := Vector3(cos(a1) * tier.radius, tier.bottom, sin(a1) * tier.radius)
+            _add_tree_triangle(surface, p0, tip, p1, tier.color)
+
+    surface.generate_normals()
+    _far_tree_mesh = surface.commit()
+    return _far_tree_mesh
+
+
+func _add_tree_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, color: Color) -> void:
+    surface.set_color(color)
+    surface.add_vertex(a)
+    surface.set_color(color)
+    surface.add_vertex(b)
+    surface.set_color(color)
+    surface.add_vertex(c)
+
+
+func _get_far_tree_material() -> StandardMaterial3D:
+    if _far_tree_material != null:
+        return _far_tree_material
+    _far_tree_material = StandardMaterial3D.new()
+    _far_tree_material.vertex_color_use_as_albedo = true
+    _far_tree_material.roughness = 1.0
+    _far_tree_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+    return _far_tree_material
 
 
 func _is_reserved_area(point: Vector3) -> bool:
@@ -490,6 +625,7 @@ func _build_grass() -> void:
     var grass := MultiMeshInstance3D.new()
     grass.name = "AnimatedGrass"
     grass.multimesh = multi_mesh
+    grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     var source_material := source_mesh.get_active_material(0) as BaseMaterial3D
     grass.material_override = _make_wind_material(source_material, true)
     add_child(grass)
@@ -514,11 +650,15 @@ uniform float distance_lod_step = 100.0;
 uniform float texture_detail_loss_per_step = 0.35;
 uniform float geometry_detail_loss_per_step = 0.20;
 varying float v_distance_lod;
+varying float v_camera_distance;
 
 void vertex() {
     float camera_distance = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
-    v_distance_lod = floor(camera_distance / max(distance_lod_step, 1.0));
-    float geometry_quality = max(0.35, 1.0 - v_distance_lod * geometry_detail_loss_per_step);
+    v_camera_distance = camera_distance;
+    float continuous_lod = smoothstep(24.0, 72.0, camera_distance);
+    float distance_band = floor(camera_distance / max(distance_lod_step, 1.0));
+    v_distance_lod = max(continuous_lod, distance_band);
+    float geometry_quality = max(0.8, 1.0 - v_distance_lod * geometry_detail_loss_per_step);
     float height_weight = clamp(VERTEX.y / maximum_height, 0.0, 1.0);
     height_weight = height_weight * height_weight;
     float wind_x = sin(TIME * 0.82 + VERTEX.x * 0.72 + VERTEX.z * 0.56) * sway_amount;
@@ -530,11 +670,11 @@ void vertex() {
 void fragment() {
     vec4 base_color = albedo_color;
     if (use_texture) {
-        float mip_loss = v_distance_lod * log2(1.0 / max(0.05, 1.0 - texture_detail_loss_per_step));
+        float mip_loss = v_distance_lod * texture_detail_loss_per_step;
         base_color *= textureLod(albedo_texture, UV, mip_loss);
     }
     base_color *= COLOR;
-    float fog_mix = clamp(v_distance_lod * 0.30 + smoothstep(55.0, 105.0, length(VERTEX)), 0.0, 0.78);
+    float fog_mix = clamp(v_distance_lod * 0.78, 0.0, 0.78);
     vec3 fog_gray = vec3(0.48, 0.55, 0.53);
     base_color.rgb = mix(base_color.rgb, vec3(dot(base_color.rgb, vec3(0.299, 0.587, 0.114))), fog_mix * 0.58);
     base_color.rgb = mix(base_color.rgb, fog_gray, fog_mix * 0.34);
@@ -586,6 +726,7 @@ func _create_player() -> void:
     _camera.position = Vector3(0.0, 1.58, 0.0)
     _camera.current = true
     _camera.fov = 76.0
+    _camera.far = 105.0
     _player.add_child(_camera)
 
     if not OS.has_feature("mobile"):
