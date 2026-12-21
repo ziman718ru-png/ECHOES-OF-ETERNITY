@@ -178,6 +178,52 @@ def install_quaternius_interior_and_villager() -> None:
         raise RuntimeError("The Quaternius animated villager GLTF is unexpectedly small.")
 
 
+def install_mint_medieval_interior() -> None:
+    # Complete furnished medieval room from Mint. The GLB is publicly hosted
+    # and released under CC0 1.0; it includes its three texture maps.
+    url = "https://cdn.mint.gg/owned-artifacts/13c594d67631947ab4e56ee6659f6a49b80bf9b1dedbd100c29353ceb634a0e2"
+    destination = ROOT / "Assets" / "HouseInterior" / "Medieval_Tavern_Interior.glb"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    def valid_glb(path: Path) -> bool:
+        if not path.is_file() or path.stat().st_size < 500_000 or path.stat().st_size > 10_000_000:
+            return False
+        with path.open("rb") as stream:
+            header = stream.read(12)
+        return (
+            len(header) == 12
+            and header[:4] == b"glTF"
+            and int.from_bytes(header[8:12], "little") == path.stat().st_size
+        )
+
+    if valid_glb(destination):
+        print(f"Using cached Mint CC0 medieval interior: {destination.name}")
+        return
+
+    temporary = destination.with_suffix(".glb.download")
+    temporary.unlink(missing_ok=True)
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "model/gltf-binary,application/octet-stream,*/*",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response, temporary.open("wb") as target:
+            shutil.copyfileobj(response, target, length=1024 * 1024)
+        if not valid_glb(temporary):
+            raise RuntimeError("Mint medieval interior download is not a complete valid GLB.")
+        digest = sha256(temporary)
+        temporary.replace(destination)
+        print(
+            f"Installed Mint CC0 medieval interior: {destination.name} "
+            f"({destination.stat().st_size} bytes, SHA-256 {digest})"
+        )
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def install_interior_pbr_textures() -> None:
     # AmbientCG textures are CC0 and are installed as real PBR maps, not generated colors.
     packs = [
@@ -239,6 +285,9 @@ def write_credits() -> None:
         "Resident with Idle/Walk animations: Quaternius Ultimate Animated Character Pack.\n"
         "License: CC0 1.0 Universal.\n"
         "Source: https://quaternius.com/packs/ultimatedanimatedcharacter.html\n\n"
+        "Complete furnished room scene: Mint Medieval Tavern Interior (mesh and embedded textures).\n"
+        "License: CC0 1.0 Universal.\n"
+        "Source: https://mint.gg/free-3d-models/medieval-tavern-interior\n\n"
         "Interior PBR maps: ambientCG WoodFloor001 and Plaster007.\n"
         "License: CC0 1.0 Universal.\n"
         "Sources: https://ambientcg.com/view?id=WoodFloor001 ; https://ambientcg.com/view?id=Plaster007\n",
@@ -251,6 +300,7 @@ def main() -> None:
     install_ambientcg_textures()
     install_house()
     install_quaternius_interior_and_villager()
+    install_mint_medieval_interior()
     install_interior_pbr_textures()
     write_credits()
     print("KINGDOMS_WORLD_ASSETS_OK")
