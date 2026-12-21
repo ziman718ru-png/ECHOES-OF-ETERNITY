@@ -22,7 +22,6 @@ CACHE = Path.home() / ".cache" / "kingdoms-world"
 
 AMBIENT_URL = "https://ambientcg.com/get?file=Grass001_1K-JPG.zip"
 AMBIENT_SHA256 = "902f447a64171c8099589642d5bf2d1d6e52c40e94d957eb78eae722084b0cfb"
-HOUSE_URL = "https://static.poly.pizza/b8a2c719-5a70-4d6c-8049-90af7e3f89ee.glb.br"
 HOUSE_SHA256 = "39b9d7d4c85e170f64d066a3f762ab88689a614c270e95c52927908fb52fa36a"
 USER_AGENT = "KINGDOMS-World-Assets/1.0 (CC0 asset integration)"
 
@@ -92,12 +91,22 @@ def install_ambientcg_textures() -> None:
 
 
 def install_house() -> None:
+    # Keep the model in the repository instead of downloading it during CI.
+    # This avoids external CDN 403/rate-limit failures and makes builds reproducible.
     house = WORLD / "quaternius_fantasy_house.glb"
-    fetch(HOUSE_URL, house, HOUSE_SHA256)
+    if not house.is_file():
+        raise FileNotFoundError(
+            f"Bundled CC0 house model is missing from the checkout: {house}"
+        )
+    actual = sha256(house)
+    if actual != HOUSE_SHA256:
+        raise RuntimeError(
+            f"Bundled house SHA-256 mismatch: expected {HOUSE_SHA256}, got {actual}"
+        )
     with house.open("rb") as source:
         if source.read(4) != b"glTF":
             raise RuntimeError("The Quaternius wooden house is not a valid binary glTF (GLB).")
-    print(f"Installed CC0 Quaternius wooden house ({house.stat().st_size} bytes)")
+    print(f"Verified bundled CC0 Quaternius wooden house ({house.stat().st_size} bytes, SHA-256 OK)")
 
 
 def install_trees_and_grass_models() -> None:
