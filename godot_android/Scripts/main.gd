@@ -63,6 +63,33 @@ func _ready() -> void:
 		else:
 			push_error("KINGDOMS_MENU_SMOKE_TEST_FAILED")
 			get_tree().quit(1)
+		return
+
+	if "--smoke-world" in OS.get_cmdline_user_args():
+		var world_packed := load("res://Scenes/World.tscn") as PackedScene
+		if world_packed == null:
+			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: world scene did not load")
+			get_tree().quit(1)
+			return
+		var world_instance := world_packed.instantiate() as Node3D
+		if world_instance == null:
+			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: world root is invalid")
+			get_tree().quit(1)
+			return
+		add_child(world_instance)
+		var world_valid := bool(world_instance.get_meta("world_ready", false))
+		world_valid = world_valid and float(world_instance.get_meta("world_size_m", 0.0)) == 100.0
+		world_valid = world_valid and float(world_instance.get_meta("creek_patch_size_m", 0.0)) == 9.0
+		world_valid = world_valid and absf(float(world_instance.get_meta("creek_center_distance_m", 0.0)) - 10.0) < 0.01
+		world_valid = world_valid and world_instance.find_child("CreekWater", true, false) != null
+		world_valid = world_valid and world_instance.find_child("VillageHouse", true, false) != null
+		if world_valid:
+			print("KINGDOMS_WORLD_SMOKE_TEST_OK")
+			get_tree().quit(0)
+		else:
+			push_error("KINGDOMS_WORLD_SMOKE_TEST_FAILED: world validation returned false")
+			get_tree().quit(1)
+		return
 
 func _process(delta: float) -> void:
 	_menu_time += delta
@@ -473,7 +500,7 @@ func _open_menu_settings() -> void:
 
 func _open_credits() -> void:
 	_play_ui_sound("back")
-	_show_notice("О ПРОЕКТЕ KINGDOMS", "KINGDOMS — новая средневековая игра.\n\nСейчас в проекте сохранены главное меню и система загрузки ресурсов. Игровой мир и игровые механики будут добавляться отдельно.")
+	_show_notice("О ПРОЕКТЕ И РЕСУРСАХ KINGDOMS", "KINGDOMS — средневековый мир 100 × 100 метров.\n\nПрирода: Quaternius Stylized Nature MegaKit, CC0 1.0.\nДом: Tevy Timber-Framed House, CC0 1.0.\nPBR-текстуры земли: ambientCG Grass001, CC0 1.0.\n\nВода, трава, кроны деревьев, ставни и дверь имеют плавные анимации.")
 
 func _show_notice(title_text: String, body_text: String) -> void:
 	var dialog := AcceptDialog.new()
@@ -1317,4 +1344,17 @@ func _start_world() -> void:
 	download_request = null
 	_resource_package_ready = true
 	_set_menu_loading(false)
-	_show_notice("РЕСУРСЫ KINGDOMS ГОТОВЫ", "Пакет ресурсов проверен и загружен.\n\nСейчас проект содержит главное меню и загрузчик. Игровой мир KINGDOMS будет добавлен следующим этапом.")
+
+	var world_scene := load("res://Scenes/World.tscn") as PackedScene
+	if world_scene == null:
+		_show_notice("МИР НЕ ЗАГРУЖЕН", "Не удалось открыть сцену мира. Пакет ресурсов сохранён, главное меню доступно.")
+		return
+
+	var world_instance := world_scene.instantiate() as Node3D
+	if world_instance == null:
+		_show_notice("МИР НЕ ЗАГРУЖЕН", "Не удалось создать мир. Главное меню доступно.")
+		return
+
+	if is_instance_valid(menu_layer):
+		menu_layer.visible = false
+	add_child(world_instance)
