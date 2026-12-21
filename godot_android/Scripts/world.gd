@@ -71,6 +71,10 @@ func _ready() -> void:
     set_meta("world_size_m", WORLD_SIZE)
     set_meta("creek_patch_size_m", CREEK_PATCH_SIZE)
     set_meta("creek_center_distance_m", CREEK_CENTER.length())
+    set_meta("house_lod_levels", HOUSE_LOD_PATHS.size())
+    set_meta("tree_far_lod_count", _tree_count)
+    set_meta("tree_near_lod_end_m", TREE_NEAR_LOD_END)
+    set_meta("tree_far_lod_end_m", TREE_FAR_LOD_END)
     if not world_ready:
         push_error("KINGDOMS world construction did not pass its asset checks.")
 
@@ -382,7 +386,7 @@ func _build_house() -> bool:
     collision.shape = box
     body.add_child(collision)
     _house_instance.add_child(body)
-    return true
+    return is_instance_valid(_house_door)
 
 
 func _update_house_door(delta: float) -> void:
