@@ -445,6 +445,7 @@ func _build_house() -> bool:
     # Close the oversized doorway on both sides, leaving only a 1.35 m single-door opening.
     _add_house_collision("HouseHitbox_FrontEntryLeft", Vector3(-1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
     _add_house_collision("HouseHitbox_FrontEntryRight", Vector3(1.667, 1.55, -5.962), Vector3(2.034, 3.10, 0.506))
+    _add_house_collision("HouseHitbox_DoorUpperPanel", Vector3(0.0, 2.63, -5.962), Vector3(1.36, 0.96, 0.506))
     _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 3.542, -5.962), Vector3(5.368, 0.858, 0.506))
 
     _build_house_door()
@@ -503,6 +504,16 @@ func _build_house_door() -> void:
         side_panel.material_override = side_panel_material
         side_panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         door_root.add_child(side_panel)
+
+    # Fill the height above the 2.15 m single leaf, keeping the doorway closed overhead.
+    var upper_panel := MeshInstance3D.new()
+    upper_panel.name = "SingleDoorUpperPanel"
+    var upper_panel_mesh := BoxMesh.new()
+    upper_panel_mesh.size = Vector3(1.36, 0.96, 0.12)
+    upper_panel.mesh = upper_panel_mesh
+    upper_panel.position = Vector3(0.0, 2.63, -5.962)
+    upper_panel.material_override = side_panel_material
+    door_root.add_child(upper_panel)
 
     var door_body := AnimatableBody3D.new()
     door_body.name = "DoorMovingCollider"
