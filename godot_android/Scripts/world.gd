@@ -431,12 +431,12 @@ func _build_house() -> bool:
     _house_collision_root.scale = Vector3(1.0 / HOUSE_SCALE.x, 1.0 / HOUSE_SCALE.y, 1.0 / HOUSE_SCALE.z)
     _house_instance.add_child(_house_collision_root)
 
-    _add_house_collision("HouseHitbox_LeftWall", Vector3(-4.68, 4.44, 0.0), Vector3(0.72, 8.88, 9.24))
-    _add_house_collision("HouseHitbox_RightWall", Vector3(4.68, 4.44, 0.0), Vector3(0.72, 8.88, 9.24))
-    _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 4.44, 4.56), Vector3(9.36, 8.88, 0.48))
-    _add_house_collision("HouseHitbox_FrontLeft", Vector3(-3.33, 4.44, -4.56), Vector3(2.70, 8.88, 0.48))
-    _add_house_collision("HouseHitbox_FrontRight", Vector3(3.33, 4.44, -4.56), Vector3(2.70, 8.88, 0.48))
-    _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 8.19, -4.56), Vector3(3.96, 1.38, 0.48))
+    _add_house_collision("HouseHitbox_LeftWall", Vector3(-4.76, 4.80, -0.82), Vector3(0.54, 9.60, 8.70))
+    _add_house_collision("HouseHitbox_RightWall", Vector3(4.72, 4.80, -0.82), Vector3(0.54, 9.60, 8.70))
+    _add_house_collision("HouseHitbox_BackWall", Vector3(0.0, 4.80, 3.62), Vector3(9.36, 9.60, 0.48))
+    _add_house_collision("HouseHitbox_FrontLeft", Vector3(-3.72, 4.80, -5.42), Vector3(2.56, 9.60, 0.46))
+    _add_house_collision("HouseHitbox_FrontRight", Vector3(3.72, 4.80, -5.42), Vector3(2.56, 9.60, 0.46))
+    _add_house_collision("HouseHitbox_DoorLintel", Vector3(0.0, 3.22, -5.42), Vector3(4.88, 0.78, 0.46))
 
     _build_house_door()
     return is_instance_valid(_house_door_pivot)
@@ -464,7 +464,7 @@ func _build_house_door() -> void:
 
     _house_door_pivot = Node3D.new()
     _house_door_pivot.name = "HouseDoorPivot"
-    _house_door_pivot.position = Vector3(-1.98, 0.0, -4.56)
+    _house_door_pivot.position = Vector3(-2.44, 0.0, -5.42)
     door_root.add_child(_house_door_pivot)
 
     var door_scene := load("res://Assets/HouseInterior/Door_3.fbx") as PackedScene
@@ -475,18 +475,18 @@ func _build_house_door() -> void:
     if door_model == null:
         return
     door_model.name = "QuaterniusDoorModel"
-    door_model.position = Vector3(1.98, 0.0, 0.0)
-    door_model.scale = Vector3(1.8, 1.25, 1.0)
+    door_model.position = Vector3(2.44, 0.0, 0.0)
+    door_model.scale = Vector3(2.2, 1.35, 1.0)
     _house_door_pivot.add_child(door_model)
 
     var door_body := StaticBody3D.new()
     door_body.name = "DoorMovingCollider"
-    door_body.position = Vector3(1.98, 1.20, 0.0)
+    door_body.position = Vector3(2.44, 1.38, 0.0)
     door_body.collision_layer = 1
     door_body.collision_mask = 0
     var door_collision := CollisionShape3D.new()
     var door_shape := BoxShape3D.new()
-    door_shape.size = Vector3(3.90, 2.40, 0.18)
+    door_shape.size = Vector3(4.82, 2.76, 0.18)
     door_collision.shape = door_shape
     door_body.add_child(door_collision)
     _house_door_pivot.add_child(door_body)
@@ -575,14 +575,14 @@ func _build_house_interior() -> bool:
         push_error("AmbientCG interior PBR texture maps did not load.")
         return false
 
-    _create_room_box(_house_interior, "InteriorWoodFloor", Vector3(0.0, -0.02, -0.08), Vector3(8.95, 0.16, 8.15), wood_material)
-    _create_room_box(_house_interior, "InteriorBackWall", Vector3(0.0, 2.43, 4.00), Vector3(8.95, 4.86, 0.18), wall_material)
-    _create_room_box(_house_interior, "InteriorLeftWall", Vector3(-4.38, 2.43, -0.08), Vector3(0.18, 4.86, 8.15), wall_material)
-    _create_room_box(_house_interior, "InteriorRightWall", Vector3(4.38, 2.43, -0.08), Vector3(0.18, 4.86, 8.15), wall_material)
-    _create_room_box(_house_interior, "InteriorFrontWallLeft", Vector3(-3.33, 2.43, -4.10), Vector3(2.10, 4.86, 0.18), wall_material)
-    _create_room_box(_house_interior, "InteriorFrontWallRight", Vector3(3.33, 2.43, -4.10), Vector3(2.10, 4.86, 0.18), wall_material)
-    _create_room_box(_house_interior, "InteriorFrontLintel", Vector3(0.0, 2.55, -4.10), Vector3(4.35, 0.70, 0.18), wall_material)
-    _create_room_box(_house_interior, "InteriorCeiling", Vector3(0.0, 4.95, -0.08), Vector3(8.95, 0.18, 8.15), wall_material)
+    _create_room_box(_house_interior, "InteriorWoodFloor", Vector3(0.0, -0.02, -0.70), Vector3(8.70, 0.16, 8.20), wood_material)
+    _create_room_box(_house_interior, "InteriorBackWall", Vector3(0.0, 2.43, 3.36), Vector3(8.55, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorLeftWall", Vector3(-4.18, 2.43, -0.70), Vector3(0.18, 4.86, 8.20), wall_material)
+    _create_room_box(_house_interior, "InteriorRightWall", Vector3(4.18, 2.43, -0.70), Vector3(0.18, 4.86, 8.20), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontWallLeft", Vector3(-3.52, 2.43, -4.84), Vector3(1.52, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontWallRight", Vector3(3.52, 2.43, -4.84), Vector3(1.52, 4.86, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorFrontLintel", Vector3(0.0, 3.10, -4.84), Vector3(4.85, 0.74, 0.18), wall_material)
+    _create_room_box(_house_interior, "InteriorCeiling", Vector3(0.0, 4.95, -0.70), Vector3(8.70, 0.18, 8.20), wall_material)
 
     # Real downloadable Quaternius furniture (CC0), not procedural placeholder boxes.
     var assets_ok := true
@@ -627,7 +627,7 @@ func _update_house_zone() -> void:
     if not is_instance_valid(_house_interior) or not is_instance_valid(_house_exterior) or not is_instance_valid(_player):
         return
     var local_position := _house_interior.to_local(_player.global_position)
-    var inside_now := absf(local_position.x) < 4.25 and local_position.y > -0.5 and local_position.y < 4.8 and local_position.z > -4.35 and local_position.z < 3.95
+    var inside_now := absf(local_position.x) < 4.00 and local_position.y > -0.5 and local_position.y < 4.8 and local_position.z > -4.65 and local_position.z < 3.30
     if inside_now == _inside_house:
         return
     _inside_house = inside_now
@@ -640,7 +640,7 @@ func _update_house_zone() -> void:
 func _try_house_interaction() -> void:
     if not is_instance_valid(_player) or not is_instance_valid(_house_interior) or not is_instance_valid(_house_door_pivot):
         return
-    var door_position := _house_interior.to_global(Vector3(0.0, 1.05, -4.56))
+    var door_position := _house_interior.to_global(Vector3(0.0, 1.20, -5.42))
     if _player.global_position.distance_to(door_position) > 3.0:
         return
     _set_house_door_open(not _house_door_open)
@@ -649,7 +649,7 @@ func _try_house_interaction() -> void:
 func _update_interaction_prompt() -> void:
     if not is_instance_valid(_interact_prompt) or not is_instance_valid(_player) or not is_instance_valid(_house_interior):
         return
-    var door_position := _house_interior.to_global(Vector3(0.0, 1.05, -4.56))
+    var door_position := _house_interior.to_global(Vector3(0.0, 1.20, -5.42))
     var can_interact := _player.global_position.distance_to(door_position) <= 3.0
     _interact_prompt.visible = can_interact
     if can_interact:
@@ -1081,14 +1081,14 @@ func _create_villager() -> bool:
         return false
 
     _villager_targets = [
-        _house_interior.to_global(Vector3(-2.5, 0.0, 1.5)),
-        _house_interior.to_global(Vector3(1.8, 0.0, 1.8)),
-        _house_interior.to_global(Vector3(2.8, 0.0, -1.4)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -3.5)),
-        _house_interior.to_global(Vector3(0.0, 0.0, -6.0)),
-        _house_interior.to_global(Vector3(2.8, 0.0, -6.6)),
-        _house_interior.to_global(Vector3(3.6, 0.0, -5.3)),
-        _house_interior.to_global(Vector3(1.8, 0.0, -6.6)),
+        _house_interior.to_global(Vector3(-2.5, 0.0, 1.0)),
+        _house_interior.to_global(Vector3(1.8, 0.0, 1.2)),
+        _house_interior.to_global(Vector3(2.8, 0.0, -1.8)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -4.55)),
+        _house_interior.to_global(Vector3(0.0, 0.0, -6.9)),
+        _house_interior.to_global(Vector3(2.8, 0.0, -7.3)),
+        _house_interior.to_global(Vector3(3.6, 0.0, -6.0)),
+        _house_interior.to_global(Vector3(1.8, 0.0, -7.3)),
         _house_interior.to_global(Vector3(0.0, 0.0, -6.0)),
         _house_interior.to_global(Vector3(0.0, 0.0, -3.5)),
         _house_interior.to_global(Vector3(-2.5, 0.0, 1.5))
@@ -1127,8 +1127,8 @@ func _update_villager(delta: float) -> void:
 
     var local_position := _house_interior.to_local(_villager.global_position)
     var local_target := _house_interior.to_local(target)
-    var going_out := local_target.z < -5.0 and local_position.z > -5.0
-    var going_in := local_target.z > -5.0 and local_position.z < -5.0
+    var going_out := local_target.z < -5.8 and local_position.z > -5.8
+    var going_in := local_target.z > -5.8 and local_position.z < -5.8
     var aligned_with_door := absf(local_position.x) < 1.65 and absf(local_target.x) < 1.65
     if aligned_with_door and (going_out or going_in) and not _house_door_open:
         _set_house_door_open(true)
@@ -1138,7 +1138,7 @@ func _update_villager(delta: float) -> void:
     _villager.look_at(_villager.global_position + heading, Vector3.UP)
 
     local_position = _house_interior.to_local(_villager.global_position)
-    if _house_door_open and (local_position.z < -5.85 or local_position.z > -3.0):
+    if _house_door_open and (local_position.z < -6.65 or local_position.z > -4.35):
         _set_house_door_open(false)
 
 
