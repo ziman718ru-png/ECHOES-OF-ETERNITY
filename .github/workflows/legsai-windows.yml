@@ -1,0 +1,54 @@
+name: Build LegsAI for Windows
+
+on:
+  push:
+    branches:
+      - legsai-desktop
+    paths:
+      - "LegsAI/**"
+      - ".github/workflows/legsai-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: LegsAI/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r LegsAI/requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Check Python syntax
+        run: python -m py_compile LegsAI/app.py
+
+      - name: Run GUI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python LegsAI/app.py --smoke-test
+
+      - name: Build standalone EXE
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name LegsAI --collect-all keyring --hidden-import keyring.backends.Windows LegsAI/app.py
+          if (!(Test-Path "dist/LegsAI.exe")) { throw "LegsAI.exe was not created" }
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: LegsAI-Windows
+          path: dist/LegsAI.exe
+          if-no-files-found: error
+          retention-days: 14
