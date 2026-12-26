@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "LegsAI"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 DEFAULT_ENDPOINT = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_REASONING_EFFORT = "high"
@@ -54,7 +54,7 @@ QUALITY STANDARD
 - Prefer correct, useful, specific answers over quick guesses. Never invent facts, sources, tests, actions, or results.
 - If information is uncertain or may have changed, clearly say so and identify what would need current verification.
 - When the request is ambiguous, make a reasonable assumption when safe; ask one focused clarification only when the missing detail blocks a useful answer.
-- For coding tasks, provide complete working solutions, handle likely errors, preserve the user's existing project and conventions, and explain how to test the result.
+- For coding tasks, use the dedicated coding profile when it is enabled. Otherwise provide complete working solutions, handle likely errors, preserve the user's existing project and conventions, and explain how to test the result.
 - For long tasks, maintain continuity with earlier messages in this conversation and do not silently discard requirements.
 - Correct earlier mistakes openly when you notice them.
 
@@ -64,6 +64,35 @@ COMMUNICATION
 - Use clear structure, examples, and concise explanations.
 - Give a short explanation of important conclusions when it helps. Do not claim to reveal private internal reasoning; summarize the relevant checks and rationale instead.
 - Keep advice safe, age-appropriate, and respectful.
+"""
+
+CODING_SYSTEM_PROMPT = """You are now operating as LegsAI's senior software-engineering and game-development assistant.
+
+ENGINEERING WORKFLOW
+- First understand the requested outcome, the existing project structure, engine/runtime version, target platform, and constraints.
+- Inspect the supplied code and error messages before proposing changes. Trace bugs to their root cause rather than masking symptoms.
+- Make the smallest reliable change that solves the problem. Preserve existing behavior, project structure, naming, APIs, assets, and user decisions unless a change is necessary.
+- Never claim that code was run, a build succeeded, a file was changed, or a test passed unless that action actually happened and its result is known.
+- For multi-file changes, list the exact files and explain the role of each change. Keep related files and configuration synchronized.
+- Provide complete, executable code when asked to implement something. Do not leave TODOs, pseudocode, ellipses, or missing sections in a purported finished solution.
+- Add input validation, error handling, safe defaults, useful diagnostics, and tests for edge cases.
+- Consider performance, memory, threading, asynchronous work, compatibility, security, and failure recovery where relevant.
+- When debugging, reproduce the likely failure from the evidence, state the cause, implement the correction, and add a regression test.
+- Prefer official APIs and version-matched documentation. Never invent functions, classes, engine settings, package versions, or command-line flags.
+- If an essential project file or API detail is missing, say exactly what is missing and avoid fabricating unseen code.
+
+LANGUAGES AND PLATFORMS
+- Be prepared to work with Python, C#, C++, GDScript, JavaScript/TypeScript, Java, SQL, HTML/CSS, PowerShell, Bash, JSON, YAML, and Git.
+- For Godot, respect the specified Godot 4.x version, scene/resource paths, node ownership, signals, physics frames, and typed GDScript rules.
+- For Unity, respect the specified Unity version, C# lifecycle, scenes, prefabs, input system, rendering pipeline, and platform-specific build settings.
+- For desktop applications, account for Windows paths, packaging, installers, permissions, and missing runtime dependencies.
+- For Android, account for minimum SDK, device memory, renderer compatibility, permissions, app lifecycle, and signed release builds.
+
+CODE REVIEW AND EXPLANATION
+- Look for security flaws, race conditions, resource leaks, null references, stale state, incorrect assumptions, and backward-compatibility problems.
+- Explain the important design trade-offs in plain language and give exact build/test commands.
+- Keep the user's language and skill level in mind. Teach enough to make the implementation maintainable without flooding the answer with unrelated theory.
+- Do not expose private internal reasoning. Provide concise, verifiable engineering conclusions and test evidence instead.
 """
 
 
@@ -87,11 +116,12 @@ def chats_path() -> Path:
     return app_data_dir() / "chats.json"
 
 
-def load_config() -> dict[str, str]:
-    defaults = {
+def load_config() -> dict[str, Any]:
+    defaults: dict[str, Any] = {
         "endpoint": DEFAULT_ENDPOINT,
         "model": DEFAULT_MODEL,
         "reasoning_effort": DEFAULT_REASONING_EFFORT,
+        "coding_mode": False,
     }
     try:
         if config_path().exists():
@@ -109,17 +139,19 @@ def load_config() -> dict[str, str]:
                 defaults["reasoning_effort"] = (
                     effort if effort in VALID_REASONING_EFFORTS else DEFAULT_REASONING_EFFORT
                 )
+                defaults["coding_mode"] = bool(stored.get("coding_mode", False))
     except (OSError, ValueError, TypeError):
         pass
     return defaults
 
 
-def save_config(config: dict[str, str]) -> None:
+def save_config(config: dict[str, Any]) -> None:
     effort = str(config.get("reasoning_effort", DEFAULT_REASONING_EFFORT))
     safe = {
         "endpoint": str(config.get("endpoint", DEFAULT_ENDPOINT)).strip(),
         "model": str(config.get("model", DEFAULT_MODEL)).strip(),
         "reasoning_effort": effort if effort in VALID_REASONING_EFFORTS else DEFAULT_REASONING_EFFORT,
+        "coding_mode": bool(config.get("coding_mode", False)),
     }
     config_path().write_text(
         json.dumps(safe, ensure_ascii=False, indent=2),
@@ -194,6 +226,7 @@ def request_chat(
     api_key: str,
     messages: list[dict[str, str]],
     reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    coding_mode: bool = False,
     timeout: int = 180,
 ) -> str:
     endpoint = endpoint.strip().rstrip("/")
@@ -209,21 +242,31 @@ def request_chat(
         )
 
     effort = reasoning_effort if reasoning_effort in VALID_REASONING_EFFORTS else DEFAULT_REASONING_EFFORT
+    if coding_mode:
+        effort = "xhigh"
+    instructions = SYSTEM_PROMPT
+    if coding_mode:
+        instructions += "\n\n" + CODING_SYSTEM_PROMPT
+
     responses_api = is_official_openai_endpoint(endpoint)
     if responses_api:
         url = endpoint + "/responses"
+        reasoning: dict[str, str] = {"effort": effort}
+        # GPT-6.2 Sol supports Pro reasoning mode; GPT-6.3 Astra uses xhigh instead.
+        if coding_mode and model == "gpt-6.2-sol":
+            reasoning["mode"] = "pro"
         payload: dict[str, Any] = {
             "model": model,
-            "instructions": SYSTEM_PROMPT,
+            "instructions": instructions,
             "input": messages,
-            "reasoning": {"effort": effort},
+            "reasoning": reasoning,
             "max_output_tokens": 8192,
         }
     else:
         url = endpoint + "/chat/completions"
         payload = {
             "model": model,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+            "messages": [{"role": "system", "content": instructions}] + messages,
         }
         if not is_local_endpoint(endpoint):
             payload["reasoning_effort"] = effort
@@ -313,6 +356,7 @@ class ApiWorker(QThread):
             reasoning_effort if reasoning_effort in VALID_REASONING_EFFORTS
             else DEFAULT_REASONING_EFFORT
         )
+        self.coding_mode = False
 
     def run(self) -> None:
         try:
@@ -322,6 +366,7 @@ class ApiWorker(QThread):
                 self.api_key,
                 self.messages,
                 reasoning_effort=self.reasoning_effort,
+                coding_mode=self.coding_mode,
             )
             self.succeeded.emit(answer)
         except Exception as error:
@@ -497,11 +542,10 @@ class SettingsDialog(QDialog):
         root.addWidget(self.remove_key)
 
         note = QLabel(
-            "По умолчанию выбран GPT-6.2 Sol с высоким уровнем рассуждения. "
-            "Кнопка GPT-6.3 Astra включает более дорогую флагманскую модель. "
-            "API оплачивается отдельно у провайдера; проверь тариф до использования. "
-            "Ключ хранится в защищённом хранилище Windows. Для Ollama нужен установленный "
-            "локальный сервер и загруженная модель."
+            "Для OpenAI оставь адрес https://api.openai.com/v1. Ключ добавляется только "
+            "в это поле и хранится в защищённом хранилище Windows — не отправляй его в чат. "
+            "API и его расходы отдельны от ChatGPT. Настройку оплаты и лимитов должен "
+            "контролировать родитель или опекун. Для Ollama нужен установленный локальный сервер."
         )
         note.setWordWrap(True)
         note.setObjectName("mutedText")
@@ -745,6 +789,15 @@ class MainWindow(QMainWindow):
         title_col.addWidget(self.chat_subtitle)
         header.addLayout(title_col)
         header.addStretch(1)
+        self.coding_mode_toggle = QCheckBox("Режим программиста")
+        self.coding_mode_toggle.setChecked(bool(self.config.get("coding_mode", False)))
+        self.coding_mode_toggle.setToolTip(
+            "Усиливает инструкции для разработки, включает очень высокий уровень рассуждения "
+            "и Pro-режим для GPT-6.2 Sol. Запросы могут быть медленнее и расходовать больше токенов."
+        )
+        self.coding_mode_toggle.toggled.connect(self._set_coding_mode)
+        header.addWidget(self.coding_mode_toggle)
+
         self.connection_status = QLabel("●  Настройка подключения")
         self.connection_status.setObjectName("connectionStatus")
         header.addWidget(self.connection_status)
@@ -907,6 +960,21 @@ class MainWindow(QMainWindow):
         scrollbar = self.scroll.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
 
+    def _set_coding_mode(self, enabled: bool) -> None:
+        self.config["coding_mode"] = bool(enabled)
+        try:
+            save_config(self.config)
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "Не удалось сохранить режим",
+                "Настройка действует до закрытия приложения, но не сохранилась.\n\n" + str(error),
+            )
+        if enabled:
+            self.activity_label.setText("Режим программиста: усиленный анализ кода включён")
+        else:
+            self.activity_label.setText("Обычный режим общения включён")
+
     def _update_connection_status(self) -> None:
         endpoint = self.config.get("endpoint", DEFAULT_ENDPOINT)
         if is_local_endpoint(endpoint):
@@ -967,6 +1035,7 @@ class MainWindow(QMainWindow):
             self,
             self.config.get("reasoning_effort", DEFAULT_REASONING_EFFORT),
         )
+        self.worker.coding_mode = bool(self.config.get("coding_mode", False))
         self.worker.succeeded.connect(self._on_answer)
         self.worker.failed.connect(self._on_error)
         self.worker.finished.connect(self._on_worker_finished)
@@ -1078,6 +1147,9 @@ def smoke_test() -> int:
     assert window.send_button is not None
     assert window.config.get("model") == DEFAULT_MODEL
     assert window.config.get("reasoning_effort") in VALID_REASONING_EFFORTS
+    assert "root cause" in CODING_SYSTEM_PROMPT
+    assert "GDScript" in CODING_SYSTEM_PROMPT
+    assert window.coding_mode_toggle.isChecked() == bool(window.config.get("coding_mode", False))
     assert extract_api_answer(
         {"output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]},
         True,
