@@ -48,3 +48,6 @@ Default local endpoint: `http://localhost:11434/v1`.
 ## Data and privacy
 
 Chat history and non-secret settings are stored on the current Windows user account. API keys are stored via the operating system credential store when available. Messages are sent to the endpoint configured by the user. Local Ollama requests stay on the local machine when the endpoint points to localhost.
+
+
+Windows build workflow: `.github/workflows/legsai-windows.yml` creates a `LegsAI-Windows` artifact on pushes to the `legsai-desktop` branch.
