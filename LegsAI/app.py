@@ -981,8 +981,8 @@ class MainWindow(QMainWindow):
             label = "●  Локальный сервер"
             color = "#7DD3A7"
         elif get_api_key():
-            label = "●  API-ключ сохранён"
-            color = "#7DD3A7"
+            label = "●  Ключ сохранён · проверь соединение"
+            color = "#F5C46A"
         else:
             label = "●  Требуется настройка"
             color = "#F5C46A"
