@@ -579,7 +579,7 @@ class MainWindow(QMainWindow):
         version.setObjectName("versionLabel")
         side.addWidget(version)
 
-        root.addWidget(side)
+        root.addWidget(sidebar)
 
         main = QWidget()
         main.setObjectName("mainArea")
