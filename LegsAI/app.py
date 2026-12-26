@@ -431,6 +431,19 @@ class SettingsDialog(QDialog):
     def _test_failed(self, error: str) -> None:
         self.test_status.setText("Не удалось подключиться: " + error[:600])
 
+    def reject(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self.test_status.setText("Проверка ещё выполняется. Закрой окно после её завершения.")
+            return
+        super().reject()
+
+    def closeEvent(self, event: Any) -> None:
+        if self.worker and self.worker.isRunning():
+            self.test_status.setText("Проверка ещё выполняется. Закрой окно после её завершения.")
+            event.ignore()
+            return
+        event.accept()
+
     def accept(self) -> None:
         endpoint = self.endpoint.text().strip()
         model = self.model.text().strip()
@@ -701,6 +714,7 @@ class MainWindow(QMainWindow):
             widget = item.widget()
             if widget:
                 widget.deleteLater()
+        self.message_layout.addStretch(1)
 
     def _render_messages(self) -> None:
         self._clear_message_widgets()
@@ -848,7 +862,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: Any) -> None:
         if self.worker and self.worker.isRunning():
-            self.worker.wait(1500)
+            QMessageBox.information(
+                self,
+                "Запрос выполняется",
+                "Дождись ответа или ошибки LegsAI, после этого приложение можно закрыть.",
+            )
+            event.ignore()
+            return
         event.accept()
 
 
